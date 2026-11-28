@@ -621,26 +621,30 @@ impl eframe::App for Appli {
 /// Stores the window's place and size (« fenetre » setting) one second after its last move; minimised to
 /// the taskbar, nothing changes (its place means nothing).
 fn retenir_place(ctx: &egui::Context, fenetre: &mut String, bouge: &mut Option<Instant>) {
-    let (exterieur, interieur, max, reduite) = ctx.input(|i| {
+    let (exterieur, interieur, contenu, max, reduite) = ctx.input(|i| {
         (
             i.viewport().outer_rect,
             i.viewport().inner_rect,
+            i.content_rect(),
             i.viewport().maximized,
             i.viewport().minimized,
         )
     });
-    let (Some(e), Some(r)) = (exterieur, interieur) else {
-        return;
+    // Wayland tells no window position (both rects are None): keep the size, and 0,0 as the place, which
+    // Wayland ignores when the window opens (the compositor places it)
+    let (coin, taille) = match (exterieur, interieur) {
+        (Some(e), Some(r)) => (e.min, r.size()),
+        _ => (egui::Pos2::ZERO, contenu.size()),
     };
     if reduite == Some(true) || (max == Some(true) && fenetre.ends_with(",1")) {
         return; // minimised, or already noted as maximised
     }
     let place = format!(
         "{:.0},{:.0},{:.0},{:.0},{}",
-        e.min.x,
-        e.min.y,
-        r.width(),
-        r.height(),
+        coin.x,
+        coin.y,
+        taille.x,
+        taille.y,
         (max == Some(true)) as u8
     );
     if place == *fenetre {
