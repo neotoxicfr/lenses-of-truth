@@ -5,6 +5,7 @@
 use eframe::egui::{self, Color32, RichText};
 use lenses_of_truth::*;
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 mod theme;
@@ -32,6 +33,17 @@ struct Appli {
     fenetre_bouge: Option<Instant>, // the window moved: its place is stored one second later (not at every frame)
     autofocus: bool, // sorted by area: go back to the area you are in as soon as you change it (« autofocus » setting)
     dernier_lieu: Option<String>,
+    maj: Arc<Mutex<EtatMaj>>, // a newer release found on GitHub at start (« maj » setting), and its download
+}
+
+/// Where the update stands: nothing (up to date, check off or failed quietly), a newer release, downloading, or an
+/// error while replacing the program.
+#[derive(Clone)]
+enum EtatMaj {
+    Rien,
+    Dispo(lenses_of_truth::maj::Nouvelle),
+    EnCours,
+    Erreur(String),
 }
 
 /// The areas in the order the story leads to them (an unknown area goes last).
@@ -93,6 +105,7 @@ impl eframe::App for Appli {
             fenetre_bouge,
             autofocus,
             dernier_lieu,
+            maj,
         } = self;
         retenir_place(ui.ctx(), fenetre, fenetre_bouge);
         let Some(s) = suivi else {
@@ -264,6 +277,7 @@ impl eframe::App for Appli {
                                     .unwrap_or_default(),
                             );
                         }
+                        bandeau_maj(ui, maj);
                         if let Some(l) = &e.lieu {
                             ui.add_space(12.0);
                             ui.label(RichText::new(cat.nom_lieu(l)).font(theme::fort(15.0)));
@@ -712,6 +726,60 @@ fn bouton_reglages(ui: &mut egui::Ui) -> egui::Response {
     r
 }
 
+/// A newer release: its version and a button, « Update » (the Windows program, the AppImage: downloaded, checked,
+/// put in place, started again) or « Download » (the release page, for .deb, .rpm or a build).
+fn bandeau_maj(ui: &mut egui::Ui, maj: &Arc<Mutex<EtatMaj>>) {
+    let etat = maj.lock().map(|e| e.clone()).unwrap_or(EtatMaj::Rien);
+    match etat {
+        EtatMaj::Rien => return,
+        EtatMaj::Dispo(n) => {
+            let remplacer = matches!(n.moyen, lenses_of_truth::maj::Moyen::Remplacer(_));
+            if ui
+                .button(if remplacer {
+                    t("Mettre à jour", "Update")
+                } else {
+                    t("Télécharger", "Download")
+                })
+                .clicked()
+            {
+                if remplacer {
+                    *maj.lock().unwrap() = EtatMaj::EnCours;
+                    let (maj, ctx, n) = (maj.clone(), ui.ctx().clone(), n.clone());
+                    std::thread::spawn(move || match lenses_of_truth::maj::appliquer(&n) {
+                        Ok(programme) => {
+                            let _ = std::process::Command::new(programme).spawn();
+                            std::process::exit(0);
+                        }
+                        Err(e) => {
+                            *maj.lock().unwrap() = EtatMaj::Erreur(e);
+                            ctx.request_repaint();
+                        }
+                    });
+                } else {
+                    lenses_of_truth::maj::ouvrir(&n.page);
+                }
+            }
+            ui.label(
+                RichText::new(format!("{} {}", t("Version", "Version"), n.version))
+                    .font(theme::fort(15.0))
+                    .color(theme::MOUTARDE),
+            );
+            ui.label(RichText::new(t("disponible :", "available:")).color(theme::ATTENUE));
+        }
+        EtatMaj::EnCours => {
+            ui.spinner();
+            ui.label(RichText::new(t("Mise à jour…", "Updating…")).color(theme::ATTENUE));
+        }
+        EtatMaj::Erreur(e) => {
+            ui.label(
+                RichText::new(t("Mise à jour impossible", "Update failed")).color(theme::MOUTARDE),
+            )
+            .on_hover_text(e);
+        }
+    }
+    ui.add_space(12.0);
+}
+
 /// The settings window: the save folder (empty = the usual Longshot and launcher folders).
 /// `saisie`: Some while it is open; the confirmed choice goes through `a_appliquer` (applied at the next frame).
 fn fenetre_reglages(
@@ -747,6 +815,18 @@ fn fenetre_reglages(
             .changed()
         {
             let _ = ecrire_reglage("autofocus", if *autofocus { "1" } else { "" });
+        }
+        ui.add_space(18.0);
+        // updates: one look at GitHub at start (on unless the « maj=non » setting turns it off)
+        ui.label(RichText::new(t("MISES À JOUR", "UPDATES")).font(theme::titre(12.0)).extra_letter_spacing(1.0).color(theme::ATTENUE));
+        ui.add_space(4.0);
+        let mut chercher = lire_reglage("maj").as_deref() != Some("non");
+        if ui
+            .checkbox(&mut chercher, t("Chercher une nouvelle version au démarrage", "Look for a new version at start"))
+            .on_hover_text(t("Une seule demande à GitHub, à l'ouverture de la fenêtre.", "A single request to GitHub, when the window opens."))
+            .changed()
+        {
+            let _ = ecrire_reglage("maj", if chercher { "" } else { "non" });
         }
         ui.add_space(18.0);
         ui.label(RichText::new(t("DOSSIER DES SAUVEGARDES", "SAVE FOLDER")).font(theme::titre(12.0)).extra_letter_spacing(1.0).color(theme::ATTENUE));
@@ -979,7 +1059,18 @@ fn main() -> eframe::Result {
         fenetre_bouge: None,
         autofocus: lire_reglage("autofocus").is_some_and(|v| v == "1"),
         dernier_lieu: None,
+        maj: Arc::new(Mutex::new(EtatMaj::Rien)),
     };
+    // after an update, the previous files go; then one look at GitHub, in the background (a failure says nothing)
+    lenses_of_truth::maj::nettoyer();
+    if lire_reglage("maj").as_deref() != Some("non") {
+        let maj = appli.maj.clone();
+        std::thread::spawn(move || {
+            if let Ok(Some(n)) = lenses_of_truth::maj::chercher() {
+                *maj.lock().unwrap() = EtatMaj::Dispo(n);
+            }
+        });
+    }
     // the window comes back where it was (« fenetre=x,y,width,height[,max] » setting), else default size
     let place: Vec<f32> = appli
         .fenetre
