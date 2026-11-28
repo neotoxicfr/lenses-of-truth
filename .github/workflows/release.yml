@@ -1,10 +1,12 @@
 name: Release
 
-# A « vX.Y.Z » tag builds Windows and Linux, and creates the release with their archives.
+# A « vX.Y.Z » tag builds Windows and Linux, and creates the release with their files.
 # The release notes are written by hand afterwards (gh release edit vX.Y.Z --notes-file …).
+# Run by hand on a branch (workflow_dispatch), it only builds the files, to check them before tagging.
 on:
   push:
     tags: ['v*.*.*']
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -30,32 +32,41 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo build --release --locked
+      # Windows: the two programs as they are (single files, nothing to unpack)
       - name: Package (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $d = "lenses-of-truth-$env:GITHUB_REF_NAME-${{ matrix.name }}"
-          New-Item -ItemType Directory $d | Out-Null
-          Copy-Item target/release/lenses-of-truth.exe, target/release/lenses-of-truth-console.exe, LICENSE, assets/Inter-LICENSE.txt, README.md $d
-          Compress-Archive -Path $d -DestinationPath "$d.zip"
+          New-Item -ItemType Directory out | Out-Null
+          $v = $env:GITHUB_REF_NAME -replace "/", "-"
+          Copy-Item target/release/lenses-of-truth.exe "out/lenses-of-truth-$v-windows-x86_64.exe"
+          Copy-Item target/release/lenses-of-truth-console.exe "out/lenses-of-truth-console-$v-windows-x86_64.exe"
+      # Linux: an AppImage (any distribution, one file, no install), .deb (Debian, Ubuntu, Mint…), .rpm (Fedora,
+      # openSUSE…)
       - name: Package (Linux)
         if: runner.os == 'Linux'
         run: |
-          d="lenses-of-truth-$GITHUB_REF_NAME-${{ matrix.name }}"
-          mkdir "$d"
-          cp target/release/lenses-of-truth target/release/lenses-of-truth-console LICENSE assets/Inter-LICENSE.txt README.md \
-             assets/lenses-of-truth.desktop scripts/install-linux.sh "$d"/
-          cp assets/icone.png "$d"/lenses-of-truth.png
-          tar -czf "$d.tar.gz" "$d"
+          p="lenses-of-truth-${GITHUB_REF_NAME////-}-linux-x86_64"
+          mkdir out
+          cargo install --locked cargo-deb cargo-generate-rpm
+          cargo deb --no-build --output "out/$p.deb"
+          cargo generate-rpm --output "out/$p.rpm"
+          mkdir -p AppDir/usr/bin
+          cp target/release/lenses-of-truth target/release/lenses-of-truth-console AppDir/usr/bin/
+          cp assets/lenses-of-truth.desktop AppDir/
+          cp assets/icone.png AppDir/lenses-of-truth.png
+          ln -s usr/bin/lenses-of-truth AppDir/AppRun
+          curl -fsSLo appimagetool https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          chmod +x appimagetool
+          ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 ./appimagetool AppDir "out/$p.AppImage"
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.name }}
-          path: |
-            lenses-of-truth-*.zip
-            lenses-of-truth-*.tar.gz
+          path: out/*
 
   release:
     needs: build
+    if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/download-artifact@v4

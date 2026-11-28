@@ -41,24 +41,31 @@ for it.
 
 ## Download
 
-Take the archive for your system from the [latest release](https://github.com/neotoxicfr/lenses-of-truth/releases/latest):
+Take the file for your system from the [latest release](https://github.com/neotoxicfr/lenses-of-truth/releases/latest).
+Each one is complete: the catalogue is built in, nothing else to download.
 
-| System | Archive | Inside |
+| System | File | |
 |---|---|---|
-| Windows 10 / 11 (64-bit) | `lenses-of-truth-vX.Y.Z-windows-x86_64.zip` | `lenses-of-truth.exe` (the window), `lenses-of-truth-console.exe` (text) |
-| Linux (64-bit, Wayland or X11) | `lenses-of-truth-vX.Y.Z-linux-x86_64.tar.gz` | the two programs, the icon, a menu entry and `install-linux.sh` |
+| Windows 10 / 11 (64-bit) | `lenses-of-truth-vX.Y.Z-windows-x86_64.exe` | the window, a single program to run |
+| Linux, any distribution | `lenses-of-truth-vX.Y.Z-linux-x86_64.AppImage` | the window, a single file to run, no install |
+| Debian, Ubuntu, Mint, Pop!_OS… | `lenses-of-truth-vX.Y.Z-linux-x86_64.deb` | installs it with its menu entry |
+| Fedora, openSUSE, RHEL… | `lenses-of-truth-vX.Y.Z-linux-x86_64.rpm` | installs it with its menu entry |
+| Windows, text version | `lenses-of-truth-console-vX.Y.Z-windows-x86_64.exe` | the same overview in a terminal (also in the Linux packages) |
 
-`SHA256SUMS.txt` lists the checksums of both archives. Each program is a single file: the catalogue is built in.
+`SHA256SUMS.txt` lists the checksum of each file.
 
 ## Getting started
 
-**Windows.** Unzip the folder anywhere you can write to (your Desktop or Documents, not `Program Files`) and run
-`lenses-of-truth.exe`. Windows SmartScreen may warn about an unknown publisher the first time: **More info**, then
-**Run anyway**.
+**Windows.** Put `lenses-of-truth-….exe` where you like (your Desktop, a Games folder) and run it. Windows SmartScreen
+may warn about an unknown publisher the first time: **More info**, then **Run anyway**.
 
-**Linux.** Unpack the archive and run `./install-linux.sh`: it puts the programs in `~/.local/bin` and adds
-*Lenses of Truth* to your applications menu, for your user only (no root needed). Or run `./lenses-of-truth` straight
-from the folder.
+**Linux.**
+- AppImage: make it executable (`chmod +x lenses-of-truth-*.AppImage`, or *Properties › Allow executing* in your file
+  manager) and run it.
+- `.deb`: `sudo apt install ./lenses-of-truth-*.deb`, or open it with your software centre.
+- `.rpm`: `sudo dnf install ./lenses-of-truth-*.rpm` (Fedora), `sudo zypper install ./lenses-of-truth-*.rpm`
+  (openSUSE).
+- Arch and others: the AppImage, or build it (below).
 
 Then play: the window finds your saves on its own and refreshes each time the game saves.
 
@@ -81,7 +88,8 @@ many slots it found.
 - **Search**: by item, place or anything in the description.
 - **Settings**: language (Auto, English, French), *follow the area you are in*, and the save folder.
 
-The window remembers its place and size. Settings live in `lenses-of-truth-reglages.txt`, next to the program.
+The window remembers its place and size. Settings live in `lenses-of-truth-reglages.txt`: next to the program on
+Windows, in `~/.config/lenses-of-truth/` on Linux (or next to the program, if a copy of the file is there).
 
 `lenses-of-truth-console` prints the same overview as text in a terminal, redrawn as you play (`--une-fois` for a
 single print, `--lignes N` for a longer list).
@@ -123,8 +131,8 @@ known vulnerabilities and dependency sources):
 ```sh
 sh scripts/ci.sh
 ```
-
-GitHub Actions runs the same checks on Windows and Linux for each pull request, and a `vX.Y.Z` tag builds both
+GitHub Actions runs the same checks on Windows and Linux for each pull request, and a `vX.Y.Z` tag builds the Windows
+programs, the AppImage, the .deb and the .rpm, and publishes the release.
 archives and publishes the release.
 
 ## How it works
