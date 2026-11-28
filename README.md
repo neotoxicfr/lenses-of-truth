@@ -87,7 +87,9 @@ many slots it found.
 - **Only what is feasible**: hides what needs an item, a song or the adult age you do not have yet.
 - **Also show what is done**: brings back the ticked items.
 - **Search**: by item, place or anything in the description.
-- **Settings**: language (Auto, English, French), *follow the area you are in*, and the save folder.
+- **Settings**: language (Auto, English, French), *follow the area you are in*, updates, and the save folder.
+- **Updates**: when a newer version is out, a button appears at the top. The Windows program and the AppImage update
+  themselves (downloaded from the release, checksum checked, started again); with a .deb or .rpm it opens the release page.
 
 The window remembers its place and size. Settings live in `lenses-of-truth-reglages.txt`: next to the program on
 Windows, in `~/.config/lenses-of-truth/` on Linux (or next to the program, if a copy of the file is there).
@@ -107,8 +109,8 @@ show up chapter by chapter, and you choose what to look at.
 the 1998 game where the remake ones say nothing. Open an issue with the item and what you saw in game: the catalogue
 is fixed line by line.
 
-**Does it need the internet, or the game files?** No. Everything it needs is built into the program; it never
-connects anywhere.
+**Does it need the internet, or the game files?** No game file: everything it needs is built into the program. At start it
+asks GitHub once whether a newer version is out (turn it off in the settings); nothing else goes out.
 
 **Longshot's launcher lives somewhere unusual.** Add a line `lanceur=PATH` to the settings file, PATH being the folder
 with `launcher-settings.json`: the language and the profile colour come from there.

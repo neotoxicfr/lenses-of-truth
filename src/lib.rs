@@ -9,6 +9,8 @@
 //! This module reads the catalogue and the saves and follows the most recent one; two ways to show it: `lenses-of-truth` (a window)
 //! and `lenses-of-truth-console` (text in the terminal).
 
+pub mod maj;
+
 use std::collections::{HashMap, HashSet};
 use std::fs;
 
