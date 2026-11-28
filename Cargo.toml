@@ -15,7 +15,8 @@ eframe = "0.37.0"
 [package.metadata.deb]
 maintainer = "neotoxicfr <1340877+neotoxicfr@users.noreply.github.com>"
 section = "games"
-depends = "$auto"
+# the window libraries are opened at run time (dlopen), which $auto cannot see
+depends = "$auto, libxkbcommon0, libegl1, libwayland-client0 | libx11-6"
 extended-description = "Keep it open next to the game: it reads the latest Longshot save, read only, and lists everything left to find, what it takes, and what you can do right now."
 assets = [
     ["target/release/lenses-of-truth", "usr/bin/", "755"],
@@ -36,6 +37,11 @@ assets = [
     { source = "assets/Inter-LICENSE.txt", dest = "/usr/share/licenses/lenses-of-truth/Inter-LICENSE.txt", mode = "644" },
     { source = "LICENSE", dest = "/usr/share/licenses/lenses-of-truth/LICENSE", mode = "644" },
 ]
+
+# the same libraries for the .rpm, by the names every rpm distribution provides them under (Fedora, openSUSE…)
+[package.metadata.generate-rpm.requires]
+"libxkbcommon.so.0()(64bit)" = "*"
+"libEGL.so.1()(64bit)" = "*"
 
 [profile.release]
 opt-level = 3
