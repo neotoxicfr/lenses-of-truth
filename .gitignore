@@ -1,0 +1,21 @@
+# build output
+/target/
+
+# settings specific to this PC (chosen save folder, window place), local cargo wrapper (paths of this PC)
+lenses-of-truth-reglages.txt
+/cargo.sh
+
+# agent and work notes, local configuration
+CLAUDE.md
+AGENTS.local.md
+*.plan.md
+*.etat.md
+.env
+.claude/
+
+# game files and saves: never in the repository
+*.sav
+*.nup
+*.nsp
+*.xci
+romfs/

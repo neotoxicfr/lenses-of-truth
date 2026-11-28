@@ -1,0 +1,6 @@
+# LF line endings everywhere (the catalogue and the code are read as they are); binary files never converted
+* text=auto eol=lf
+*.ttf binary
+*.png binary
+*.ico binary
+*.res binary
