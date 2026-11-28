@@ -155,11 +155,23 @@ fn afficher(
             " ".repeat(nom_lieu.chars().count() + t(" : ", ": ").chars().count())
         };
         lieu = nom_lieu.to_string();
-        let note = if e.texte().is_empty() {
-            String::new()
-        } else {
-            format!(" — {}", e.texte())
-        };
+        // reward, conditions, detail on one line
+        let [recompense, conditions, detail] = e.parties();
+        let note: String = [
+            (t("Récompense :", "Reward:"), recompense),
+            (t("Conditions :", "Needs:"), conditions),
+            ("", detail),
+        ]
+        .iter()
+        .filter(|(_, v)| !v.is_empty())
+        .map(|(n, v)| {
+            if n.is_empty() {
+                format!(" — {}", v)
+            } else {
+                format!(" — {} {}", n, v)
+            }
+        })
+        .collect();
         o += &format!(
             "    {}\n",
             couper(&format!("{}{}{}", tete, e.nom(), note), LARGEUR - 4)
