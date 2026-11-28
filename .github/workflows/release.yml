@@ -1,0 +1,69 @@
+name: Release
+
+# A « vX.Y.Z » tag builds Windows and Linux, and creates the release with their archives.
+# The release notes are written by hand afterwards (gh release edit vX.Y.Z --notes-file …).
+on:
+  push:
+    tags: ['v*.*.*']
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    strategy:
+      matrix:
+        include:
+          - name: windows-x86_64
+            os: windows-latest
+          - name: linux-x86_64
+            os: ubuntu-22.04 # older glibc: the binary runs on most current distributions
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Window libraries (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo build --release --locked
+      - name: Package (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $d = "lenses-of-truth-$env:GITHUB_REF_NAME-${{ matrix.name }}"
+          New-Item -ItemType Directory $d | Out-Null
+          Copy-Item target/release/lenses-of-truth.exe, target/release/lenses-of-truth-console.exe, LICENSE, README.md $d
+          Compress-Archive -Path $d -DestinationPath "$d.zip"
+      - name: Package (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          d="lenses-of-truth-$GITHUB_REF_NAME-${{ matrix.name }}"
+          mkdir "$d"
+          cp target/release/lenses-of-truth target/release/lenses-of-truth-console LICENSE README.md \
+             assets/lenses-of-truth.desktop scripts/install-linux.sh "$d"/
+          cp assets/icone.png "$d"/lenses-of-truth.png
+          tar -czf "$d.tar.gz" "$d"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}
+          path: |
+            lenses-of-truth-*.zip
+            lenses-of-truth-*.tar.gz
+
+  release:
+    needs: build
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+      - run: sha256sum lenses-of-truth-* > SHA256SUMS.txt
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            lenses-of-truth-*
+            SHA256SUMS.txt

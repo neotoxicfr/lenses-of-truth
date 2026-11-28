@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Lenses of Truth
+Comment=What is left to find in the latest Longshot save (Zelda: Ocarina of Time)
+Comment[fr]=Ce qu'il reste à trouver dans la dernière sauvegarde Longshot (Zelda: Ocarina of Time)
+Exec=lenses-of-truth
+Icon=lenses-of-truth
+Terminal=false
+Categories=Game;Utility;
+StartupWMClass=lenses-of-truth
