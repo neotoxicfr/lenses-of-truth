@@ -1,0 +1,16 @@
+name: Idea
+description: An improvement to the window or the tracking
+labels: [enhancement]
+body:
+  - type: textarea
+    id: need
+    attributes:
+      label: The need
+      description: What you would like to do, and why.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: An idea
+      description: How it could look in the window (optional).

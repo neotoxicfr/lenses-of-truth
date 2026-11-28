@@ -1,0 +1,26 @@
+name: Bug
+description: The window is wrong, crashes or shows something badly
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happens
+      description: What you see, and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How to reproduce it
+      description: The steps, the view (chapter or area), the item concerned.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: The commit, or the version of lenses-of-truth.exe.
+  - type: markdown
+    attributes:
+      value: "Do not attach a save, a game file or a screenshot with personal information."

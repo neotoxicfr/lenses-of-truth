@@ -1,0 +1,16 @@
+[package]
+name = "lenses-of-truth"
+version = "0.1.0"
+edition = "2024"
+description = "Lenses of Truth: live tracker of what is left to find in the latest save of the Zelda: Ocarina of Time remake (local, read only)"
+publish = false
+license = "MIT"
+repository = "https://github.com/neotoxicfr/lenses-of-truth"
+rust-version = "1.95"
+
+[dependencies]
+eframe = "0.37.0"
+
+[profile.release]
+opt-level = 3
+strip = true

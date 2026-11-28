@@ -1,0 +1,24 @@
+name: Catalogue error
+description: An item in the wrong place, a wrong requirement, a name to fix
+labels: [catalogue]
+body:
+  - type: input
+    id: item
+    attributes:
+      label: The item
+      description: Its name as shown, and its area.
+    validations:
+      required: true
+  - type: textarea
+    id: fix
+    attributes:
+      label: What is wrong, and the fix
+    validations:
+      required: true
+  - type: input
+    id: source
+    attributes:
+      label: Source
+      description: "What confirms it: seen in game, or a reference."
+    validations:
+      required: true
