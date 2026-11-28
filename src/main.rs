@@ -599,8 +599,19 @@ impl eframe::App for Appli {
                                         } else {
                                             theme::ATTENUE
                                         }));
-                                        if !x.texte().is_empty() {
-                                            ui.label(RichText::new(x.texte()).size(14.0).color(theme::ATTENUE));
+                                        // reward, conditions, detail: one line each, the first two with a label
+                                        let [recompense, conditions, detail] = x.parties();
+                                        for (nom, texte) in [(t("Récompense :", "Reward:"), recompense), (t("Conditions :", "Needs:"), conditions)] {
+                                            if !texte.is_empty() {
+                                                ui.horizontal_wrapped(|ui| {
+                                                    ui.spacing_mut().item_spacing.x = 5.0;
+                                                    ui.label(RichText::new(nom).size(14.0).color(theme::SABLE));
+                                                    ui.label(RichText::new(texte).size(14.0).color(theme::ATTENUE));
+                                                });
+                                            }
+                                        }
+                                        if !detail.is_empty() {
+                                            ui.label(RichText::new(detail).size(14.0).color(theme::ATTENUE));
                                         }
                                     });
                                 });

@@ -98,6 +98,16 @@ impl Element {
             &self.note
         }
     }
+    /// The note in its three parts, in the chosen language: reward, conditions, detail (the catalogue writes
+    /// « reward║conditions║detail »; a note without ║ is all detail). Each may be empty.
+    pub fn parties(&self) -> [&str; 3] {
+        let mut p = self.texte().splitn(3, '║');
+        match (p.next(), p.next(), p.next()) {
+            (Some(r), Some(c), Some(d)) => [r, c, d],
+            (Some(d), _, _) => ["", "", d],
+            _ => ["", "", ""],
+        }
+    }
 }
 
 impl Catalogue {
