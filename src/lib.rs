@@ -20,10 +20,11 @@ const CLES_HASH: u32 = 0xA3DB_7114; // the Bool64bitKey section entry that gives
 const SECTION_CLES: u32 = 32; // Bool64bitKey, last of the file's 33 sections
 
 pub enum Test {
-    Bool(u32, u32),      // hash, default value: done when true
-    Enum(u32, u32, u32), // hash, default, final value: done at the last step
+    Bool(u32, u32),            // hash, default value: done when true
+    Enum(u32, u32, u32),       // hash, default, final value: done at the last step
     Min(u32, u32, u32), // hash, default, threshold: at least that many (Gold Skulltula tokens, rupees)
-    Gs(u64),            // Gold Skulltula: its key, or the key + 2
+    Parmi(u32, u32, Vec<u32>), // hash, default, values: a quest at one of these steps or later (a mask sold)
+    Gs(u64),                   // Gold Skulltula: its key, or the key + 2
     Cle(u64),
     Jamais,
 }
@@ -183,7 +184,7 @@ fn nombre<T: std::str::FromStr>(t: Option<&&str>) -> Result<T, String> {
         .ok_or_else(|| format!("nombre attendu : {:?}", t))
 }
 
-/// « bool H D », « enum H D END », « gs ID », « cle ID » (anything else: never done).
+/// « bool H D », « enum H D END », « min H D N », « parmi H D V… », « gs ID », « cle ID » (anything else: never done).
 fn lire_test(texte: &str) -> Result<Test, String> {
     let t: Vec<&str> = texte.split(' ').collect();
     Ok(match t[0] {
@@ -192,6 +193,14 @@ fn lire_test(texte: &str) -> Result<Test, String> {
         "min" => Test::Min(nombre(t.get(1))?, nombre(t.get(2))?, nombre(t.get(3))?),
         "gs" => Test::Gs(nombre(t.get(1))?),
         "cle" => Test::Cle(nombre(t.get(1))?),
+        "parmi" => Test::Parmi(
+            nombre(t.get(1))?,
+            nombre(t.get(2))?,
+            t.iter()
+                .skip(3)
+                .map(|v| nombre(Some(v)))
+                .collect::<Result<_, _>>()?,
+        ),
         _ => Test::Jamais,
     })
 }
@@ -356,12 +365,13 @@ pub fn faisable(e: &Element, s: &Save) -> bool {
 }
 
 fn verifie(t: &Test, s: &Save) -> bool {
-    match *t {
-        Test::Bool(h, d) => *s.vals.get(&h).unwrap_or(&d) != 0,
-        Test::Enum(h, d, f) => *s.vals.get(&h).unwrap_or(&d) == f,
-        Test::Min(h, d, n) => *s.vals.get(&h).unwrap_or(&d) >= n,
-        Test::Gs(k) => s.cles.contains(&k) || s.cles.contains(&(k + 2)),
-        Test::Cle(k) => s.cles.contains(&k),
+    match t {
+        Test::Bool(h, d) => *s.vals.get(h).unwrap_or(d) != 0,
+        Test::Enum(h, d, f) => s.vals.get(h).unwrap_or(d) == f,
+        Test::Min(h, d, n) => s.vals.get(h).unwrap_or(d) >= n,
+        Test::Parmi(h, d, v) => v.contains(s.vals.get(h).unwrap_or(d)),
+        Test::Gs(k) => s.cles.contains(k) || s.cles.contains(&(k + 2)),
+        Test::Cle(k) => s.cles.contains(k),
         Test::Jamais => false,
     }
 }
@@ -829,6 +839,25 @@ mod tests {
         assert!(!verifie(&lire_test("min 7 0 50").unwrap(), &save));
         assert!(verifie(&lire_test("min 7 0 49").unwrap(), &save));
         assert!(!verifie(&lire_test("min 8 0 1").unwrap(), &save));
+    }
+
+    /// « One of these steps »: a mask counts once its quest has reached the sale, not when it is only borrowed.
+    #[test]
+    fn parmi_suit_l_etape_d_une_quete() {
+        let vendu = lire_test("parmi 7 1 30 40 50").unwrap();
+        let a = |v| Save {
+            vals: HashMap::from([(7, v)]),
+            cles: HashSet::new(),
+        };
+        assert!(!verifie(&vendu, &a(20)), "borrowed only");
+        assert!(verifie(&vendu, &a(30)) && verifie(&vendu, &a(50)));
+        assert!(!verifie(
+            &vendu,
+            &Save {
+                vals: HashMap::new(),
+                cles: HashSet::new()
+            }
+        ));
     }
 
     /// A save cut before the 0 that ends its key list is still being written: not read (the last state stays shown).
