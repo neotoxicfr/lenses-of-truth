@@ -313,9 +313,10 @@ pub fn lire_save(d: &[u8]) -> Option<Save> {
         }
         o += 8;
     }
+    // the key list ends with a 0: a file cut before it is still being written (None, read again later)
     let mut p = debut_cles?;
-    while p + 8 <= d.len() {
-        let k = u64::from_le_bytes(d[p..p + 8].try_into().ok()?);
+    loop {
+        let k = u64::from_le_bytes(d.get(p..p + 8)?.try_into().ok()?);
         p += 8;
         if k == 0 {
             break;
@@ -323,6 +324,23 @@ pub fn lire_save(d: &[u8]) -> Option<Save> {
         cles.insert(k);
     }
     Some(Save { vals, cles })
+}
+
+/// A slot, whatever copy of it was read: its folder with « save-work » read as « save » (the game writes the same
+/// slot to both), so two profiles or accounts with a `slot_00` each stay apart.
+fn identite_slot(p: &Path) -> String {
+    p.parent()
+        .map(|d| {
+            d.components()
+                .map(|c| match c.as_os_str().to_str() {
+                    Some("save-work") => std::ffi::OsStr::new("save"),
+                    _ => c.as_os_str(),
+                })
+                .collect::<PathBuf>()
+        })
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned()
 }
 
 pub fn fait(e: &Element, s: &Save) -> bool {
@@ -675,11 +693,7 @@ impl Suivi {
             return false;
         };
         let faits: Vec<bool> = self.cat.elements.iter().map(|e| fait(e, &save)).collect();
-        let cle = p
-            .parent()
-            .and_then(|d| d.file_name())
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default();
+        let cle = identite_slot(&p);
         if let Some(prec) = self.avant.get(&cle) {
             for (k, (&f, &g)) in faits.iter().zip(prec).enumerate() {
                 if f && !g {
@@ -804,5 +818,34 @@ mod tests {
         assert!(!verifie(&lire_test("min 7 0 50").unwrap(), &save));
         assert!(verifie(&lire_test("min 7 0 49").unwrap(), &save));
         assert!(!verifie(&lire_test("min 8 0 1").unwrap(), &save));
+    }
+
+    /// A save cut before the 0 that ends its key list is still being written: not read (the last state stays shown).
+    #[test]
+    fn une_sauvegarde_coupee_n_est_pas_lue() {
+        let mut d = vec![0u8; 0x20];
+        d[0..4].copy_from_slice(&MAGIC.to_le_bytes());
+        for (h, v) in [(0, SECTION_CLES), (CLES_HASH, 0x38), (5, 1)] {
+            d.extend_from_slice(&h.to_le_bytes());
+            d.extend_from_slice(&v.to_le_bytes());
+        }
+        let fin = d.len() as u32;
+        d[8..12].copy_from_slice(&fin.to_le_bytes());
+        assert!(lire_save(&d).is_none(), "no key list at all");
+        d.extend_from_slice(&7u64.to_le_bytes());
+        assert!(lire_save(&d).is_none(), "a key, no end");
+        d.extend_from_slice(&0u64.to_le_bytes());
+        let s = lire_save(&d).expect("complete");
+        assert!(s.cles.contains(&7) && s.vals.get(&5) == Some(&1));
+    }
+
+    /// The same slot read from « save » or « save-work » is one slot; two profiles are two.
+    #[test]
+    fn un_slot_par_profil() {
+        let a = Path::new("p/profiles/default/saves/save/acc/slot_00/progress.sav");
+        let b = Path::new("p/profiles/default/saves/save-work/acc/slot_00/progress.sav");
+        let c = Path::new("p/profiles/autre/saves/save/acc/slot_00/progress.sav");
+        assert_eq!(identite_slot(a), identite_slot(b));
+        assert_ne!(identite_slot(a), identite_slot(c));
     }
 }

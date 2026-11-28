@@ -40,26 +40,34 @@ fn afficher(
     };
     let total = faits.iter().filter(|&&f| f).count();
     o += &format!(
-        "Lenses of Truth · {} · modifiée {}\n",
+        "Lenses of Truth · {} · {} {}\n",
         nom_slot(p),
+        t("modifiée", "saved"),
         il_y_a(quand)
     );
     o += &format!(
-        "Cœurs {} (fragments de cœur {}/4) · Magie : {} · Crânes d'or {} · Rubis {}{}\n",
+        "{} {} ({} {}/4) · {} {} · {} {} · {} {}{}\n",
+        t("Cœurs", "Hearts"),
         stat("PlayerStatus.MaxLife") / 4,
+        t("fragments de cœur", "Pieces of Heart"),
         stat("PouchData.Obj_Heart_Piece.StockNum"),
+        t("Magie :", "Magic:"),
         magie(stat("PlayerStatus.MPMax")),
+        t("Crânes d'or", "Tokens"),
         stat("PouchData.Item_Token_Gold.StockNum"),
+        t("Rubis", "Rupees"),
         stat("PlayerStatus.CurrentRupee"),
         lieu_du_jeu(p, cat)
             .map(|l| format!(" · {} {}", t("Lieu :", "Location:"), cat.nom_lieu(&l)))
             .unwrap_or_default()
     );
     o += &format!(
-        "Total {} sur {} ({} %)\n\nChapitres\n",
+        "Total {} {} {} ({} %)\n\n{}\n",
         total,
+        t("sur", "of"),
         faits.len(),
-        total * 100 / faits.len().max(1)
+        total * 100 / faits.len().max(1),
+        t("Chapitres", "Chapters")
     );
     let mut par_ch = vec![(0, 0); cat.chapitres.len()];
     for (e, &f) in cat.elements.iter().zip(faits) {
@@ -96,7 +104,7 @@ fn afficher(
         );
     }
     if !recents.is_empty() {
-        o += "\nVient d'être fait\n";
+        o += &format!("\n{}\n", t("Vient d'être fait", "Just done"));
         for r in recents.iter().rev().take(6) {
             o += &format!(
                 "  {:<14} {}\n",
@@ -106,7 +114,11 @@ fn afficher(
         }
     }
     o += &format!(
-        "\nÀ faire, des chapitres passés jusqu'au chapitre en cours ({})\n",
+        "\n{} ({})\n",
+        t(
+            "À faire, des chapitres passés jusqu'au chapitre en cours",
+            "To do, from past chapters up to the current one"
+        ),
         cat.chapitre(en_cours)
     );
     let (mut lignes, mut reste, mut chap, mut lieu) = (0, 0, usize::MAX, String::new());
@@ -138,9 +150,9 @@ fn afficher(
         }
         let nom_lieu = cat.nom_lieu(&e.lieu);
         let tete = if *nom_lieu != lieu {
-            format!("{} : ", nom_lieu)
+            format!("{}{} ", nom_lieu, t(" :", ":"))
         } else {
-            " ".repeat(nom_lieu.chars().count() + 3)
+            " ".repeat(nom_lieu.chars().count() + t(" : ", ": ").chars().count())
         };
         lieu = nom_lieu.to_string();
         let note = if e.texte().is_empty() {
@@ -155,7 +167,7 @@ fn afficher(
         lignes += 1;
     }
     if reste > 0 {
-        o += &format!("    … et {} autres\n", reste);
+        o += &format!("    … {} {}\n", reste, t("de plus", "more"));
     }
     let apres = cat
         .elements
@@ -163,7 +175,14 @@ fn afficher(
         .zip(faits)
         .filter(|(e, f)| !**f && e.chapitre > en_cours)
         .count();
-    o += &format!("  Chapitres suivants : {} éléments\n", apres);
+    o += &format!(
+        "  {} {}\n",
+        t(
+            "Éléments des chapitres suivants :",
+            "Items in later chapters:"
+        ),
+        apres
+    );
     o
 }
 
@@ -214,10 +233,22 @@ fn main() {
         suivi.tick();
         match &suivi.actuel {
             None if une_fois => {
-                eprintln!("aucune sauvegarde lisible trouvée");
+                eprintln!(
+                    "{}",
+                    t(
+                        "aucune sauvegarde lisible trouvée",
+                        "no readable save found"
+                    )
+                );
                 std::process::exit(1);
             }
-            None => print!("\x1b[H\x1b[JEn attente d'une sauvegarde de Longshot…"),
+            None => print!(
+                "\x1b[H\x1b[J{}",
+                t(
+                    "En attente d'une sauvegarde de Longshot…",
+                    "Waiting for a Longshot save…"
+                )
+            ),
             Some(e) => {
                 let texte = afficher(
                     &suivi.cat,

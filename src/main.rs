@@ -556,7 +556,7 @@ impl eframe::App for Appli {
                 let meme_groupe = |a: &Element, b: &Element| if par_genre { a.genre == b.genre } else { a.chapitre == b.chapitre && a.lieu == b.lieu };
                 egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                     if liste.is_empty() {
-                        ui.label(if cherche.is_empty() { t("Tout est fait ici.", "Everything is done here.") } else { t("Rien ne correspond.", "Nothing matches.") });
+                        ui.label(if !cherche.is_empty() { t("Rien ne correspond.", "Nothing matches.") } else if *faisable_seul { t("Rien de faisable ici pour l'instant.", "Nothing feasible here yet.") } else { t("Tout est fait ici.", "Everything is done here.") });
                     }
                     let mut k = 0;
                     while k < liste.len() {
@@ -572,7 +572,7 @@ impl eframe::App for Appli {
                         let compte = format!("{}/{}/{}", fait_ici, possible_ici, de_ici);
                         let titre = match vue {
                             Vue::Manque => {
-                                format!("{} — {} à faire", cat.nom_lieu(lieu), fin - k)
+                                format!("{} — {} {}", cat.nom_lieu(lieu), fin - k, t("à faire", "to do"))
                             }
                             Vue::Chapitre(_) => format!("{} — {}", cat.nom_lieu(lieu), compte),
                             Vue::Zone(_) => format!("{} — {}", premier.nom_genre(), compte),

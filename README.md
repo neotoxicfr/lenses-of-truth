@@ -67,8 +67,9 @@ Then play: the window finds your saves on its own and refreshes each time the ga
 | Windows | `%APPDATA%\Longshot`, and the Longshot launcher's profiles (`LONGSHOT_LAUNCHER_HOME`) |
 | Linux | `~/.local/share/longshot/profiles` (or `$XDG_DATA_HOME/longshot/profiles`), and the profiles of `LONGSHOT_LAUNCHER_HOME` if set |
 
-Saves somewhere else? Click **Settings** and paste the folder that holds the `slot_00`, `slot_01`… folders, or any
-folder above them: the window tells you at once how many slots it found.
+Saves somewhere else? Click **Settings** and paste your profile's `saves` folder, or the folder that holds the
+`slot_00`, `slot_01`… folders (the search goes four folder levels down, no further): the window tells you at once how
+many slots it found.
 
 ## Using it
 
@@ -105,7 +106,7 @@ with `launcher-settings.json`: the language and the profile colour come from the
 
 ## Building
 
-Rust stable (edition 2024): on Windows with the MSVC toolchain, on Linux with the usual window libraries of a desktop
+Rust 1.95 or newer (edition 2024): on Windows with the MSVC toolchain, on Linux with the usual window libraries of a desktop
 install (on Debian or Ubuntu: `libxkbcommon-dev` and the `libxcb-*-dev` packages).
 
 ```sh

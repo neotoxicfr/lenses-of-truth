@@ -36,14 +36,14 @@ jobs:
         run: |
           $d = "lenses-of-truth-$env:GITHUB_REF_NAME-${{ matrix.name }}"
           New-Item -ItemType Directory $d | Out-Null
-          Copy-Item target/release/lenses-of-truth.exe, target/release/lenses-of-truth-console.exe, LICENSE, README.md $d
+          Copy-Item target/release/lenses-of-truth.exe, target/release/lenses-of-truth-console.exe, LICENSE, assets/Inter-LICENSE.txt, README.md $d
           Compress-Archive -Path $d -DestinationPath "$d.zip"
       - name: Package (Linux)
         if: runner.os == 'Linux'
         run: |
           d="lenses-of-truth-$GITHUB_REF_NAME-${{ matrix.name }}"
           mkdir "$d"
-          cp target/release/lenses-of-truth target/release/lenses-of-truth-console LICENSE README.md \
+          cp target/release/lenses-of-truth target/release/lenses-of-truth-console LICENSE assets/Inter-LICENSE.txt README.md \
              assets/lenses-of-truth.desktop scripts/install-linux.sh "$d"/
           cp assets/icone.png "$d"/lenses-of-truth.png
           tar -czf "$d.tar.gz" "$d"

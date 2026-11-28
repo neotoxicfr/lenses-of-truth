@@ -8,5 +8,7 @@ else src=../target/release; icone=../assets/icone.png; bureau=../assets/lenses-o
 install -Dm755 "$src/lenses-of-truth" "$HOME/.local/bin/lenses-of-truth"
 install -Dm755 "$src/lenses-of-truth-console" "$HOME/.local/bin/lenses-of-truth-console"
 install -Dm644 "$icone" "$HOME/.local/share/icons/hicolor/256x256/apps/lenses-of-truth.png"
-install -Dm644 "$bureau" "$HOME/.local/share/applications/lenses-of-truth.desktop"
+# the menu entry starts the installed program by its full path: the desktop session's PATH may not hold ~/.local/bin
+mkdir -p "$HOME/.local/share/applications"
+sed "s|^Exec=.*|Exec=\"$HOME/.local/bin/lenses-of-truth\"|" "$bureau" > "$HOME/.local/share/applications/lenses-of-truth.desktop"
 echo "Installed: Lenses of Truth is in your applications menu (and ~/.local/bin/lenses-of-truth)."
