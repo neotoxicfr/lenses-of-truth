@@ -60,6 +60,7 @@ pub struct Catalogue {
 pub const GENRES: &[(&str, &str, &str)] = &[
     ("histoire", "Histoire", "Story"),
     ("quete", "Quêtes annexes", "Side quests"),
+    ("jeu", "Mini-jeux", "Minigames"),
     ("echange", "Échanges", "Trades"),
     ("coffre", "Coffres", "Chests"),
     ("coeur", "Fragments de cœur", "Pieces of Heart"),
