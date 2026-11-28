@@ -38,14 +38,15 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory out | Out-Null
-          Copy-Item target/release/lenses-of-truth.exe "out/lenses-of-truth-$env:GITHUB_REF_NAME-windows-x86_64.exe"
-          Copy-Item target/release/lenses-of-truth-console.exe "out/lenses-of-truth-console-$env:GITHUB_REF_NAME-windows-x86_64.exe"
+          $v = $env:GITHUB_REF_NAME -replace "/", "-"
+          Copy-Item target/release/lenses-of-truth.exe "out/lenses-of-truth-$v-windows-x86_64.exe"
+          Copy-Item target/release/lenses-of-truth-console.exe "out/lenses-of-truth-console-$v-windows-x86_64.exe"
       # Linux: an AppImage (any distribution, one file, no install), .deb (Debian, Ubuntu, Mint…), .rpm (Fedora,
       # openSUSE…)
       - name: Package (Linux)
         if: runner.os == 'Linux'
         run: |
-          p="lenses-of-truth-$GITHUB_REF_NAME-linux-x86_64"
+          p="lenses-of-truth-${GITHUB_REF_NAME////-}-linux-x86_64"
           mkdir out
           cargo install --locked cargo-deb cargo-generate-rpm
           cargo deb --no-build --output "out/$p.deb"
