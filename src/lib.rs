@@ -575,13 +575,21 @@ pub fn progress_dans(dossier: &Path) -> Vec<PathBuf> {
     out
 }
 
-/// The settings file, next to the executable (the tool's folder can be copied anywhere).
+/// The settings file: next to the executable if one is there (a portable copy), always so on Windows; elsewhere in
+/// $XDG_CONFIG_HOME/lenses-of-truth (~/.config/lenses-of-truth), since a packaged program (/usr/bin, an AppImage)
+/// sits in a folder it cannot write to.
 fn fichier_reglages() -> Option<PathBuf> {
-    Some(
-        std::env::current_exe()
-            .ok()?
-            .with_file_name("lenses-of-truth-reglages.txt"),
-    )
+    const NOM: &str = "lenses-of-truth-reglages.txt";
+    let a_cote = std::env::current_exe().ok()?.with_file_name(NOM);
+    if cfg!(windows) || a_cote.is_file() {
+        return Some(a_cote);
+    }
+    std::env::var_os("XDG_CONFIG_HOME")
+        .filter(|d| !d.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
+        .map(|d| d.join("lenses-of-truth").join(NOM))
+        .or(Some(a_cote))
 }
 
 /// A setting (« name=value » line of the settings file), if present and not empty.
@@ -605,6 +613,9 @@ pub fn ecrire_reglage(nom: &str, valeur: &str) -> Result<(), String> {
         .collect();
     if !valeur.is_empty() {
         lignes.push(format!("{}={}", nom, valeur));
+    }
+    if let Some(d) = f.parent() {
+        fs::create_dir_all(d).map_err(|e| format!("{} : {}", d.display(), e))?;
     }
     fs::write(&f, lignes.join("\n") + "\n").map_err(|e| format!("{} : {}", f.display(), e))
 }
