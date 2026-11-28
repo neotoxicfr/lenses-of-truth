@@ -885,7 +885,61 @@ fn ligne_menu(
     .on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
+/// Run as an AppImage ($APPIMAGE: the file's path), the window's icon on Wayland comes from a menu entry matching its
+/// app id, which a bare AppImage does not install: write it (Exec = this AppImage) and the icon in the user's
+/// ~/.local/share, again when the AppImage has moved. Nothing elsewhere, nothing on failure.
+fn integrer_appimage() {
+    let Some(appimage) = std::env::var_os("APPIMAGE").filter(|_| !cfg!(windows)) else {
+        return;
+    };
+    let Some(donnees) = std::env::var_os("XDG_DATA_HOME")
+        .filter(|d| !d.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))
+    else {
+        return;
+    };
+    let chemin = appimage.to_string_lossy();
+    let exec = chemin
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace('`', "\\`")
+        .replace('$', "\\$");
+    let entree = include_str!("../assets/lenses-of-truth.desktop")
+        .lines()
+        .map(|l| {
+            if l.starts_with("Exec=") {
+                format!("Exec=\"{}\"", exec)
+            } else {
+                l.to_string()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+        + "\n";
+    let fichiers: [(PathBuf, &[u8]); 2] = [
+        (
+            donnees.join("applications/lenses-of-truth.desktop"),
+            entree.as_bytes(),
+        ),
+        (
+            donnees.join("icons/hicolor/256x256/apps/lenses-of-truth.png"),
+            include_bytes!("../assets/icone.png"),
+        ),
+    ];
+    for (f, contenu) in fichiers {
+        if std::fs::read(&f).ok().as_deref() != Some(contenu) {
+            let _ = f
+                .parent()
+                .map(std::fs::create_dir_all)
+                .and_then(|r| r.ok())
+                .map(|_| std::fs::write(&f, contenu));
+        }
+    }
+}
+
 fn main() -> eframe::Result {
+    integrer_appimage();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let valeur = |nom: &str| {
         args.iter()

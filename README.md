@@ -37,7 +37,7 @@ for it.
 | ✨ **Just done** | What you picked up since the window opened, always in view, plus your hearts, magic, tokens, rupees and current location. |
 | 🌐 **English or French** | Auto follows the Longshot launcher's language, else the system's; or pick one in the settings. Names are the game's own. |
 | 🎨 **Longshot's look** | The launcher's colours, fonts and colour stripe, framed in your profile colour. |
-| 🔒 **Read only** | It never touches a save. The only file it writes is its own settings file. |
+| 🔒 **Read only** | It never touches a save. It writes only its own settings file (and, run as an AppImage, its menu entry and icon). |
 
 ## Download
 
@@ -61,7 +61,8 @@ may warn about an unknown publisher the first time: **More info**, then **Run an
 
 **Linux.**
 - AppImage: make it executable (`chmod +x lenses-of-truth-*.AppImage`, or *Properties › Allow executing* in your file
-  manager) and run it.
+  manager) and run it. On first start it adds *Lenses of Truth* to your applications menu (its icon shows in the panel
+  on Wayland too); to remove it, delete `~/.local/share/applications/lenses-of-truth.desktop`.
 - `.deb`: `sudo apt install ./lenses-of-truth-*.deb`, or open it with your software centre.
 - `.rpm`: `sudo dnf install ./lenses-of-truth-*.rpm` (Fedora), `sudo zypper install ./lenses-of-truth-*.rpm`
   (openSUSE).
