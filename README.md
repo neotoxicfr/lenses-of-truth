@@ -30,7 +30,7 @@ for it.
 
 | | |
 |---|---|
-| 📦 **The whole 100 %** | 418 items: chests, Gold Skulltulas, Pieces of Heart, Great Fairies, Big Poes, magic beans, the Skulltula House rewards, the trading sequences, the story and the side quests. |
+| 📦 **The whole 100 %** | 420 items: chests, Gold Skulltulas, Pieces of Heart, Great Fairies, Big Poes, magic beans, the Skulltula House rewards, the trading sequences, the story and the side quests. |
 | ● ○ ✓ **Feasible now** | Each item checks its requirements against your save: items, songs, adult age, Epona, rupees, Gold Skulltula tokens, story progress and access to the area. One tick hides everything you cannot do yet. |
 | 📊 **Done / feasible / total** | Double progress bars and counts such as `7/9/13`: what you have done, what you could do right now, and the total. |
 | 🧭 **By chapter or by area** | Follow the story chapter by chapter, or browse the places in the order the story leads you there, each grouped by kind (chests, Skulltulas, quests…). An option follows the area you are in. |
@@ -147,7 +147,7 @@ catalogue.tsv ─────┴──────────► what is feasib
 - **Saves.** A header, then (hash, value) pairs grouped in sections, then the 64-bit keys of the objects already
   taken in the world. `src/lib.rs` picks the most recently written `progress.sav`, reads it, and tells for each item
   whether it is done and whether it is feasible.
-- **Catalogue.** `catalogue.tsv` holds the 418 items, one per line: chapter, area, name and how to get it (French and
+- **Catalogue.** `catalogue.tsv` holds the 420 items, one per line: chapter, area, name and how to get it (French and
   English), the "done" test (a save flag, a quest step, a placed object) and the "feasible" tests (paths, each a list
   of requirements, each a set of alternatives). It is built into the program; `--catalogue PATH` loads another one,
   to try a change without rebuilding.
@@ -160,7 +160,7 @@ catalogue.tsv ─────┴──────────► what is feasib
 | `src/main.rs` | The window |
 | `src/theme.rs` | Longshot launcher look |
 | `src/bin/lenses-of-truth-console.rs` | Text version |
-| `catalogue.tsv` | The 418 items and their requirements |
+| `catalogue.tsv` | The 420 items and their requirements |
 | `assets/` | Icon (`.png`, `.ico`, `.res`), Linux menu entry, Inter fonts |
 | `scripts/` | Local checks, Linux install, icon drawing |
 
