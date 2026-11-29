@@ -1,8 +1,9 @@
 //! Lenses of Truth: watches the saves of the Zelda: Ocarina of Time remake (game run by Longshot) and shows live the progress of the most recent one.
 //!
-//! Read only: the tool reads the `progress.sav` files (`save` and `save-work` folders of %APPDATA%\Longshot on Windows,
-//! of the launcher's profiles, of ~/.local/share/longshot/profiles on Linux, or of the folder chosen in the settings)
-//! and writes nothing but its own settings file.
+//! Read only by default: the tool reads the `progress.sav` files (`save` and `save-work` folders of %APPDATA%\Longshot
+//! on Windows, of the launcher's profiles, of ~/.local/share/longshot/profiles on Linux, or of the folder chosen in the
+//! settings) and writes nothing but its own settings file; with the edit setting on, a line ticked writes the save too
+//! (`completer`, `Suivi::cocher`), game closed, after a copy.
 //! What to do, and the save entry that tells whether it is done, comes from `catalogue.tsv`, written by the extraction tool
 //! (outside this repository) from the game: names, facts and the ids that tell where to look in the save.
 //!
@@ -28,6 +29,8 @@ pub enum Test {
     Parmi(u32, u32, Vec<u32>), // hash, default, values: a quest at one of these steps or later (a mask sold)
     Gs(u64),                   // Gold Skulltula: its key, or the key + 2
     Cle(u64),
+    Pas(Box<Test>), // « pas TEST » : le jeu demande parfois qu'une chose ne soit pas encore faite
+    Ou(Vec<Test>), // « A/B » : le même objet suivi par deux cases (vu depuis deux cartes), l'une suffit
     Jamais,
 }
 
@@ -44,6 +47,8 @@ pub struct Element {
     /// The kind of item (column 10, a key of `GENRES`): an area is shown grouped by kind.
     pub genre: String,
     pub test: Test,
+    /// What the game writes when it is done (column 11, see `completer`); empty: unknown, the line cannot be ticked.
+    pub effets: String,
     /// What you need to do it: paths (one is enough), each a list of requirements
     /// (all needed), each a choice of tests. Empty: nothing to check.
     pub requis: Vec<Vec<Vec<Test>>>,
@@ -209,6 +214,14 @@ fn nombre<T: std::str::FromStr>(t: Option<&&str>) -> Result<T, String> {
 
 /// « bool H D », « enum H D END », « min H D N », « parmi H D V… », « gs ID », « cle ID » (anything else: never done).
 fn lire_test(texte: &str) -> Result<Test, String> {
+    if let Some(reste) = texte.strip_prefix("pas ") {
+        return Ok(Test::Pas(Box::new(lire_test(reste)?)));
+    }
+    if texte.contains('/') {
+        return Ok(Test::Ou(
+            texte.split('/').map(lire_test).collect::<Result<_, _>>()?,
+        ));
+    }
     let t: Vec<&str> = texte.split(' ').collect();
     Ok(match t[0] {
         "bool" => Test::Bool(nombre(t.get(1))?, nombre(t.get(2))?),
@@ -300,6 +313,7 @@ pub fn lire_catalogue(texte: &str, origine: &str) -> Result<Catalogue, String> {
                         .to_string(),
                     genre: ch.get(9).unwrap_or(&"coffre").to_string(),
                     test: lire_test(ch[4]).map_err(erreur)?,
+                    effets: ch.get(10).unwrap_or(&"").to_string(),
                     requis,
                 });
             }
@@ -345,8 +359,9 @@ pub fn lire_save(d: &[u8]) -> Option<Save> {
         }
         o += 8;
     }
-    // the key list ends with a 0: a file cut before it is still being written (None, read again later)
-    let mut p = debut_cles?;
+    // the key list follows the table (a damaged file pointing inside it is not read) and ends with a 0: a file cut
+    // before it is still being written (None, read again later)
+    let mut p = debut_cles.filter(|&p| p >= fin)?;
     loop {
         let k = u64::from_le_bytes(d.get(p..p + 8)?.try_into().ok()?);
         p += 8;
@@ -356,6 +371,279 @@ pub fn lire_save(d: &[u8]) -> Option<Save> {
         cles.insert(k);
     }
     Some(Save { vals, cles })
+}
+
+/// The save `d` with item `e` done, as the game itself would have it: its effects (catalogue column 11, worked out from
+/// the game's event flows and item table, the same as the Longshot launcher's) applied in order. Refused for an item done
+/// already (there is no going back) or not feasible yet (the save would hold a state the game cannot reach). The result
+/// must read back with the item done, else nothing comes out. The game keeps no checksum (FORMAT.md).
+///
+/// Effects, « ; » between them: `set H V`; `step H V O1,O2…` (a quest step, never backwards in the order O);
+/// `from H V O…` (the following ones only if step H was before V at the start); `key K`; `stock S N CAP` (a counter
+/// raised by N within CAP, or lowered for a negative N; CAP = `max:M` or `bag:H1=T1,H2=T2…[|base:B]`, the largest bag
+/// held); `fill S CAP`; `piece P L M` (a Piece of Heart: four make a heart); `container L M`; `heal L M`;
+/// `bottle OK1:ITEM1,… EMPTY FULL` (the first empty bottle filled; none empty: nothing filled).
+pub fn completer(d: &[u8], e: &Element) -> Result<Vec<u8>, String> {
+    let s = lire_save(d).ok_or(t("sauvegarde illisible", "unreadable save"))?;
+    if verifie(&e.test, &s) {
+        return Err(t("cette ligne est déjà faite", "this line is done already").into());
+    }
+    if !faisable(e, &s) {
+        return Err(t(
+            "pas encore faisable dans cette sauvegarde",
+            "not feasible yet in this save",
+        )
+        .into());
+    }
+    if e.effets.is_empty() {
+        return Err(t(
+            "ce que donne cette ligne n'est pas connu",
+            "what this line gives is not known",
+        )
+        .into());
+    }
+    let illisible = || t("liste des clés illisible", "unreadable key list").to_string();
+    // where each value sits in the table (the first pair of a hash wins, as the game reads it), and the key list
+    let (fin, mut section, mut debut) = (
+        (u32_a(d, 8).unwrap_or(0) as usize).min(d.len()),
+        u32::MAX,
+        None,
+    );
+    let mut place: HashMap<u32, usize> = HashMap::new();
+    for o in (0x20..fin.saturating_sub(7)).step_by(8) {
+        match (u32_a(d, o), u32_a(d, o + 4)) {
+            (Some(0), Some(n)) => section = n,
+            (Some(CLES_HASH), Some(v)) if section == SECTION_CLES => debut = Some(v as usize),
+            (Some(h), Some(_)) if section != SECTION_CLES => {
+                place.entry(h).or_insert(o + 4);
+            }
+            _ => {}
+        }
+    }
+    // the list follows the table (a damaged file pointing inside it is refused) and ends the file: data after it would
+    // move with each key added, its offsets left wrong
+    let debut = debut
+        .filter(|&p| p >= fin && p > 0 && p <= d.len())
+        .ok_or_else(illisible)?;
+    let (mut cles, mut p) = (vec![], debut);
+    loop {
+        let k = u64::from_le_bytes(
+            d.get(p..p + 8)
+                .ok_or_else(illisible)?
+                .try_into()
+                .map_err(|_| illisible())?,
+        );
+        p += 8;
+        if k == 0 {
+            break;
+        }
+        cles.push(k);
+    }
+    if p != d.len() {
+        return Err(illisible());
+    }
+    let mut out = d[..debut].to_vec();
+    let lire = |out: &[u8], h: u32| place.get(&h).and_then(|&o| u32_a(out, o)).unwrap_or(0);
+    let poser = |out: &mut Vec<u8>, h: u32, v: u32| -> Result<(), String> {
+        let o = *place.get(&h).ok_or_else(|| {
+            format!(
+                "{} {h}",
+                t(
+                    "valeur absente de la sauvegarde :",
+                    "value missing from the save:"
+                )
+            )
+        })?;
+        out[o..o + 4].copy_from_slice(&v.to_le_bytes());
+        Ok(())
+    };
+    let n = |x: Option<&&str>| -> Result<u32, String> {
+        x.ok_or("?")?.parse().map_err(|_| "?".to_string())
+    };
+    let plafond = |out: &[u8], spec: &str| -> Result<u32, String> {
+        if let Some(m) = spec.strip_prefix("max:") {
+            return m.parse().map_err(|_| "?".to_string());
+        }
+        let spec = spec.strip_prefix("bag:").ok_or("?")?;
+        let (sacs, base) = spec.split_once("|base:").unwrap_or((spec, "0"));
+        let mut mieux = None;
+        for b in sacs.split(',').filter(|b| !b.is_empty()) {
+            let (h, taille) = b.split_once('=').ok_or("?")?;
+            if lire(out, h.parse().map_err(|_| "?")?) != 0 {
+                mieux = mieux.max(Some(taille.parse::<u32>().map_err(|_| "?")?));
+            }
+        }
+        match mieux {
+            Some(b) => Ok(b),
+            None => base.parse().map_err(|_| "?".to_string()),
+        }
+    };
+    let ordre = |x: Option<&&str>| -> Result<Vec<u32>, String> {
+        x.ok_or("?")?
+            .split(',')
+            .map(|v| v.parse().map_err(|_| "?".to_string()))
+            .collect()
+    };
+    let rang = |o: &[u32], v: u32| o.iter().position(|x| *x == v);
+    let (mut actif, mut au_depart) = (true, HashMap::new());
+    for op in e.effets.split(';').map(str::trim).filter(|o| !o.is_empty()) {
+        let a: Vec<&str> = op.split(' ').collect();
+        match a[0] {
+            "from" => {
+                let (h, v, o) = (n(a.get(1))?, n(a.get(2))?, ordre(a.get(3))?);
+                let etait = *au_depart.entry(h).or_insert_with(|| lire(&out, h));
+                actif = match (rang(&o, etait), rang(&o, v)) {
+                    (Some(w), Some(c)) => w < c,
+                    _ => true,
+                };
+            }
+            _ if !actif => {}
+            "set" => poser(&mut out, n(a.get(1))?, n(a.get(2))?)?,
+            "step" => {
+                let (h, v, o) = (n(a.get(1))?, n(a.get(2))?, ordre(a.get(3))?);
+                let avance = match (rang(&o, lire(&out, h)), rang(&o, v)) {
+                    (Some(w), Some(c)) => w < c,
+                    _ => true,
+                };
+                if avance {
+                    poser(&mut out, h, v)?;
+                }
+            }
+            "key" => {
+                let k: u64 = a.get(1).ok_or("?")?.parse().map_err(|_| "?")?;
+                if !cles.contains(&k) {
+                    cles.push(k);
+                }
+            }
+            "stock" => {
+                let h = n(a.get(1))?;
+                let par: i64 = a.get(2).ok_or("?")?.parse().map_err(|_| "?")?;
+                let maintenant = i64::from(lire(&out, h));
+                let haut = i64::from(plafond(&out, a.get(3).copied().unwrap_or("max:0"))?);
+                let v = if par > 0 {
+                    (maintenant + par).min(haut.max(maintenant))
+                } else {
+                    (maintenant + par).max(0)
+                };
+                poser(&mut out, h, v as u32)?;
+            }
+            "fill" => {
+                let v = plafond(&out, a.get(2).copied().unwrap_or("max:0"))?;
+                poser(&mut out, n(a.get(1))?, v)?;
+            }
+            "piece" => {
+                let (q, l, m) = (n(a.get(1))?, n(a.get(2))?, n(a.get(3))?);
+                if lire(&out, q) + 1 >= 4 {
+                    let max = lire(&out, m) + 4;
+                    poser(&mut out, q, 0)?;
+                    poser(&mut out, m, max)?;
+                    poser(&mut out, l, max)?;
+                } else {
+                    let v = lire(&out, q) + 1;
+                    poser(&mut out, q, v)?;
+                }
+            }
+            "container" => {
+                let (l, m) = (n(a.get(1))?, n(a.get(2))?);
+                let max = lire(&out, m) + 4;
+                poser(&mut out, m, max)?;
+                poser(&mut out, l, max)?;
+            }
+            "heal" => {
+                let max = lire(&out, n(a.get(2))?);
+                poser(&mut out, n(a.get(1))?, max)?;
+            }
+            "bottle" => {
+                let (vide, plein) = (n(a.get(2))?, n(a.get(3))?);
+                // no empty bottle: nothing filled, the rest still done (a Big Poe is sold, its bottle empties again)
+                for paire in a.get(1).ok_or("?")?.split(',') {
+                    let (ok, it) = paire.split_once(':').ok_or("?")?;
+                    let (ok, it): (u32, u32) =
+                        (ok.parse().map_err(|_| "?")?, it.parse().map_err(|_| "?")?);
+                    if lire(&out, ok) != 0 && lire(&out, it) == vide {
+                        poser(&mut out, it, plein)?;
+                        break;
+                    }
+                }
+            }
+            autre => {
+                return Err(format!(
+                    "{} {autre}",
+                    t("effet inconnu :", "unknown effect:")
+                ));
+            }
+        }
+    }
+    // triée, comme le jeu l'écrit : une clé hors ordre est ignorée au chargement et perdue à la sauvegarde suivante
+    cles.sort_unstable();
+    for c in cles.iter().chain([&0]) {
+        out.extend(c.to_le_bytes());
+    }
+    match lire_save(&out) {
+        Some(s) if verifie(&e.test, &s) => Ok(out),
+        _ => Err(t(
+            "la modification ne se relit pas",
+            "the change does not read back",
+        )
+        .into()),
+    }
+}
+
+/// Writes `d` as a new file `NOM-progress.sav` in `dossier`, never over an existing one (`NOM-2-progress.sav`… then).
+fn copie_neuve(dossier: &Path, nom: &str, d: &[u8]) -> Result<PathBuf, String> {
+    use std::io::Write;
+    for n in 1..100 {
+        let p = dossier.join(if n == 1 {
+            format!("{nom}-progress.sav")
+        } else {
+            format!("{nom}-{n}-progress.sav")
+        });
+        match fs::OpenOptions::new().write(true).create_new(true).open(&p) {
+            Ok(mut f) => return f.write_all(d).map(|_| p).map_err(|x| x.to_string()),
+            Err(x) if x.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(x) => return Err(x.to_string()),
+        }
+    }
+    Err(t(
+        "trop de copies du même nom",
+        "too many copies of the same name",
+    )
+    .into())
+}
+
+/// Is the game running? It would write its own state over a save changed now. When it cannot be told, it is taken as
+/// running: a refused edit is better than one the game writes over.
+pub fn jeu_ouvert() -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const SANS_FENETRE: u32 = 0x0800_0000; // CREATE_NO_WINDOW: no console flashes
+        std::process::Command::new("tasklist")
+            .args(["/FI", "IMAGENAME eq longshot.exe", "/NH"])
+            .creation_flags(SANS_FENETRE)
+            .output()
+            .map_or(true, |s| {
+                !s.status.success()
+                    || String::from_utf8_lossy(&s.stdout)
+                        .to_lowercase()
+                        .contains("longshot.exe")
+            })
+    }
+    #[cfg(not(windows))]
+    {
+        // the game is « Longshot.x86_64 », or « Longshot.exe » under Proton: the name before its first dot, any case
+        let Ok(procs) = fs::read_dir("/proc") else {
+            return true;
+        };
+        procs.flatten().any(|p| {
+            fs::read_to_string(p.path().join("comm")).is_ok_and(|c| {
+                c.trim()
+                    .split('.')
+                    .next()
+                    .is_some_and(|n| n.eq_ignore_ascii_case("longshot"))
+            })
+        })
+    }
 }
 
 /// A slot, whatever copy of it was read: its folder with « save-work » read as « save » (the game writes the same
@@ -395,6 +683,8 @@ fn verifie(t: &Test, s: &Save) -> bool {
         Test::Parmi(h, d, v) => v.contains(s.vals.get(h).unwrap_or(d)),
         Test::Gs(k) => s.cles.contains(k) || s.cles.contains(&(k + 2)),
         Test::Cle(k) => s.cles.contains(k),
+        Test::Pas(t) => !verifie(t, s),
+        Test::Ou(v) => v.iter().any(|t| verifie(t, s)),
         Test::Jamais => false,
     }
 }
@@ -484,6 +774,39 @@ pub fn candidats() -> Vec<PathBuf> {
         }
     }
     out
+}
+
+/// When the game saved this slot, as a sortable number: the date it writes in the slot's caption.sav
+/// (CaptionData.Date, local time). The files' own dates cannot tell: when the game starts, the launcher copies every
+/// slot into save-work, so the last one copied looked like the latest save.
+pub fn date_vignette(progress: &Path) -> Option<u64> {
+    use std::io::Read;
+    const DATE: [u32; 6] = [
+        0x9811_A3F7, // CaptionData.Date.Year
+        0xDFD8_40D3, // .Month
+        0xBD46_F485, // .Day
+        0x23F3_D75E, // .Hour
+        0x2785_3BF7, // .Minute
+        0x5EE5_0BED, // .Second
+    ];
+    let mut d = vec![];
+    fs::File::open(progress.with_file_name("caption.sav"))
+        .ok()?
+        .take(4096) // header and table (640 bytes); the rest is the picture
+        .read_to_end(&mut d)
+        .ok()?;
+    if u32_a(&d, 0)? != MAGIC {
+        return None;
+    }
+    let fin = (u32_a(&d, 8)? as usize).min(d.len());
+    let mut v = [None; 6];
+    for o in (0x20..fin.saturating_sub(7)).step_by(8) {
+        if let Some(i) = DATE.iter().position(|&h| Some(h) == u32_a(&d, o)) {
+            v[i] = u32_a(&d, o + 4);
+        }
+    }
+    let [a, mo, j, h, mi, s] = v.map(|x| x.map(u64::from));
+    Some(((((a? * 13 + mo?) * 32 + j?) * 24 + h?) * 60 + mi?) * 60 + s?)
 }
 
 pub fn date(p: &Path) -> Option<(SystemTime, u64)> {
@@ -692,6 +1015,20 @@ pub struct Suivi {
     fixe: Option<PathBuf>,
     avant: HashMap<String, Vec<bool>>, // per slot: what was done at the last read
     vu: Option<(PathBuf, SystemTime, u64)>,
+    dates: HashMap<PathBuf, u64>, // per slot: the caption's last date read, while the game rewrites it
+}
+
+/// `date_vignette`, but a caption.sav the game is rewriting (there, unreadable) keeps the date last read for it: the
+/// slot does not drop below the others for one round. Only a missing caption.sav has no date.
+fn date_retenue(dates: &mut HashMap<PathBuf, u64>, p: &Path) -> Option<u64> {
+    match date_vignette(p) {
+        Some(d) => {
+            dates.insert(p.to_path_buf(), d);
+            Some(d)
+        }
+        None if p.with_file_name("caption.sav").is_file() => dates.get(p).copied(),
+        None => None,
+    }
 }
 
 impl Suivi {
@@ -704,7 +1041,98 @@ impl Suivi {
             fixe,
             avant: HashMap::new(),
             vu: None,
+            dates: HashMap::new(),
         }
+    }
+
+    /// Ticks item `k` in the save shown, game closed, giving what the game gives (`completer`); there is no going
+    /// back. `montre` is the save shown when the line was clicked: if another one is shown now, nothing is done. The
+    /// slot and its twin in the other folder (save, save-work) get the same result: both are read and copied to the
+    /// « lenses-of-truth-copies » folder next to the settings (a copy never replaces another) before either is replaced,
+    /// each through a temporary file. A failure after the first replacement says which file changed. Says where the
+    /// copies went.
+    pub fn cocher(&mut self, k: usize, montre: &Path) -> Result<String, String> {
+        if jeu_ouvert() {
+            return Err(t(
+                "Ferme le jeu avant de modifier la sauvegarde : il écrirait la sienne par-dessus.",
+                "Close the game before changing the save: it would write its own over it.",
+            )
+            .into());
+        }
+        let e = self.actuel.as_ref().ok_or("?")?;
+        if e.chemin != montre {
+            return Err(t(
+                "la sauvegarde affichée a changé depuis le clic",
+                "the save shown changed since the click",
+            )
+            .into());
+        }
+        let element = self.cat.elements.get(k).ok_or("?")?;
+        let apres = completer(&fs::read(&e.chemin).map_err(|x| x.to_string())?, element)?;
+        let copies = fichier_reglages()
+            .ok_or("?")?
+            .with_file_name("lenses-of-truth-copies");
+        fs::create_dir_all(&copies).map_err(|x| x.to_string())?;
+        let quand = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis());
+        // the slot as shown, and its twin in the other folder (save <-> save-work), each once
+        let jumeau: PathBuf = e
+            .chemin
+            .components()
+            .map(|c| match c.as_os_str().to_str() {
+                Some("save") => std::ffi::OsStr::new("save-work"),
+                Some("save-work") => std::ffi::OsStr::new("save"),
+                _ => c.as_os_str(),
+            })
+            .collect();
+        let mut cibles = vec![e.chemin.clone()];
+        if jumeau != e.chemin && jumeau.is_file() {
+            cibles.push(jumeau);
+        }
+        // 1. every file read and copied before any is replaced
+        for p in &cibles {
+            let avant = fs::read(p).map_err(|x| x.to_string())?;
+            let slot = p
+                .parent()
+                .and_then(|d| d.file_name())
+                .map_or("slot".into(), |n| n.to_string_lossy());
+            let travail = if p.components().any(|c| c.as_os_str() == "save-work") {
+                "save-work"
+            } else {
+                "save"
+            };
+            copie_neuve(&copies, &format!("{quand}-{slot}-{travail}"), &avant)?;
+        }
+        // 2. then each replaced; the cached reading is dropped as soon as one file changed
+        let mut changes: Vec<String> = vec![];
+        for p in &cibles {
+            let tmp = p.with_extension("sav.lenses");
+            if let Err(x) = fs::write(&tmp, &apres).and_then(|_| fs::rename(&tmp, p)) {
+                let _ = fs::remove_file(&tmp);
+                if changes.is_empty() {
+                    return Err(x.to_string());
+                }
+                self.vu = None;
+                return Err(format!(
+                    "{} {} ; {} {} : {x}",
+                    t("modifiée :", "changed:"),
+                    changes.join(", "),
+                    t("pas modifiée :", "not changed:"),
+                    p.display()
+                ));
+            }
+            self.vu = None;
+            changes.push(p.display().to_string());
+        }
+        Ok(format!(
+            "{} {}",
+            t(
+                "Sauvegarde modifiée ; copie d'avant dans",
+                "Save changed; the copy from before is in"
+            ),
+            copies.display()
+        ))
     }
 
     /// Reads again if the most recent save changed; true if the display must change. A file the game is still
@@ -718,7 +1146,9 @@ impl Suivi {
             }
             .into_iter()
             .filter_map(|p| date(&p).map(|d| (p, d)))
-            .max_by_key(|(_, (t, _))| *t),
+            // the date the game wrote first (see `date_vignette`), then the file's: the save-work copy of a slot
+            // wins over its save
+            .max_by_key(|(p, (t, _))| (date_retenue(&mut self.dates, p), *t)),
         };
         let Some((p, (t, taille))) = plus_recent else {
             let avait = self.actuel.take().is_some();
@@ -788,6 +1218,19 @@ impl Suivi {
 mod tests {
     use super::*;
 
+    /// The same chest seen from two maps (« A/B »): either field makes it done ; « pas X » is the opposite of X.
+    #[test]
+    fn deux_cases_pour_un_objet_et_la_negation() {
+        let s = Save {
+            vals: HashMap::from([(1, 0), (2, 1)]),
+            cles: HashSet::new(),
+        };
+        assert!(verifie(&lire_test("bool 1 0/bool 2 0").unwrap(), &s));
+        assert!(!verifie(&lire_test("bool 1 0/bool 3 0").unwrap(), &s));
+        assert!(verifie(&lire_test("pas bool 1 0").unwrap(), &s));
+        assert!(!verifie(&lire_test("pas bool 2 0").unwrap(), &s));
+    }
+
     /// The current launcher's settings.json: « uiLanguage » is read, null gives none, the game's « language » is not taken.
     #[test]
     fn champ_json_lit_la_langue_du_lanceur() {
@@ -848,6 +1291,7 @@ mod tests {
             zone: String::new(),
             genre: String::new(),
             test: Test::Jamais,
+            effets: String::new(),
             requis: vec![],
         };
         assert!(faisable(&e, &save));
@@ -908,6 +1352,117 @@ mod tests {
         assert!(s.cles.contains(&7) && s.vals.get(&5) == Some(&1));
     }
 
+    /// Two copies under the same name in the same instant: the second gets its own file, the first is kept.
+    #[test]
+    fn une_copie_n_en_remplace_jamais_une_autre() {
+        let dossier = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("target")
+            .join("essai-copies");
+        let _ = fs::remove_dir_all(&dossier);
+        fs::create_dir_all(&dossier).unwrap();
+        let a = copie_neuve(&dossier, "1-slot_00-save", b"avant").unwrap();
+        let b = copie_neuve(&dossier, "1-slot_00-save", b"apres").unwrap();
+        assert_ne!(a, b);
+        assert_eq!(fs::read(&a).unwrap(), b"avant");
+        assert_eq!(fs::read(&b).unwrap(), b"apres");
+        let _ = fs::remove_dir_all(&dossier);
+    }
+
+    /// A save whose quest `q` is at step `v` (test helper).
+    fn lu_quete(d: &[u8], q: u32, v: u32) -> Vec<u8> {
+        let mut d = d.to_vec();
+        let o = (0x20..d.len() - 7)
+            .step_by(8)
+            .find(|&o| u32_a(&d, o) == Some(q))
+            .unwrap();
+        d[o + 4..o + 8].copy_from_slice(&v.to_le_bytes());
+        d
+    }
+
+    /// Ticking a line gives what the game gives, in order, and reads back; done, not feasible or unknown: refused.
+    #[test]
+    fn cocher_donne_ce_que_le_jeu_donne() {
+        // header, Bool section (one flag), Enum section (one quest), key section (the list's offset), then the list
+        let (drapeau, quete) = (0x1111_1111, 0x2222_2222);
+        let mut d = vec![0u8; 0x20];
+        d[..4].copy_from_slice(&MAGIC.to_le_bytes());
+        let table = [
+            (0, 0),
+            (drapeau, 0),
+            (0, 6),
+            (quete, 5),
+            (0, SECTION_CLES),
+            (CLES_HASH, 0),
+        ];
+        let fin = 0x20 + table.len() * 8;
+        for (h, v) in table {
+            d.extend(u32::to_le_bytes(h));
+            d.extend(u32::to_le_bytes(if h == CLES_HASH {
+                fin as u32
+            } else {
+                v
+            }));
+        }
+        d[8..12].copy_from_slice(&(fin as u32).to_le_bytes());
+        for k in [7u64, 42 + 2, 0] {
+            d.extend(k.to_le_bytes());
+        }
+        let lu = |d: &[u8]| lire_save(d).unwrap();
+        let ligne = |test: String, besoins: &str, effets: String| {
+            lire_catalogue(
+                &format!(
+                    "#chapitre\t0\tUn\tOne\n0\tField\tL\t\t{test}\t{besoins}\t\t\t\t\t{effets}\n"
+                ),
+                "essai",
+            )
+            .unwrap()
+            .elements
+            .remove(0)
+        };
+        // what the game gives: a flag, a quest step moved on, two keys (the list stays sorted, as the game writes it)
+        let e = ligne(
+            format!("bool {drapeau} 0"),
+            "",
+            format!("set {drapeau} 1 ; step {quete} 9 5,9 ; key 50 ; key 3"),
+        );
+        let fait = completer(&d, &e).unwrap();
+        let s = lu(&fait);
+        assert_eq!((s.vals[&drapeau], s.vals[&quete]), (1, 9));
+        let liste: Vec<u64> = fait[fin..]
+            .chunks(8)
+            .map(|c| u64::from_le_bytes(c.try_into().unwrap()))
+            .collect();
+        assert_eq!(liste, [3, 7, 44, 50, 0]);
+        // no going back, nothing before it is feasible, nothing when what it gives is unknown
+        assert!(completer(&fait, &e).is_err(), "done already");
+        let pas_encore = ligne(
+            format!("bool {drapeau} 0"),
+            "bool 858993459 0",
+            format!("set {drapeau} 1"),
+        );
+        assert!(completer(&d, &pas_encore).is_err(), "not feasible yet");
+        assert!(completer(&d, &ligne(format!("bool {drapeau} 0"), "", String::new())).is_err());
+        // a quest step never goes backwards, and a change that does not read back is refused
+        let arriere = ligne(
+            format!("bool {drapeau} 0"),
+            "",
+            format!("step {quete} 5 5,9 ; set {drapeau} 1"),
+        );
+        assert_eq!(
+            lu(&completer(&lu_quete(&d, quete, 9), &arriere).unwrap()).vals[&quete],
+            9
+        );
+        let rien = ligne(
+            format!("bool {drapeau} 0"),
+            "",
+            format!("step {quete} 9 5,9"),
+        );
+        assert!(
+            completer(&d, &rien).is_err(),
+            "the line still reads not done"
+        );
+    }
+
     /// The same slot read from « save » or « save-work » is one slot; two profiles are two.
     #[test]
     fn un_slot_par_profil() {
@@ -916,5 +1471,48 @@ mod tests {
         let c = Path::new("p/profiles/autre/saves/save/acc/slot_00/progress.sav");
         assert_eq!(identite_slot(a), identite_slot(b));
         assert_ne!(identite_slot(a), identite_slot(c));
+    }
+
+    /// The latest save is the one the game dated last in caption.sav, not the last file copied by the launcher.
+    #[test]
+    fn date_vignette_ordonne_les_sauvegardes() {
+        let base = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/test-vignette");
+        let ecrire = |slot: &str, date: [u32; 6]| {
+            let dossier = base.join(slot);
+            fs::create_dir_all(&dossier).unwrap();
+            let mut d = vec![0u8; 0x20];
+            d[..4].copy_from_slice(&MAGIC.to_le_bytes());
+            let paires = [
+                (0x2785_3BF7, date[4]),
+                (0x9811_A3F7, date[0]),
+                (0xDFD8_40D3, date[1]),
+                (0xBD46_F485, date[2]),
+                (0x23F3_D75E, date[3]),
+                (0x5EE5_0BED, date[5]),
+            ];
+            for (h, v) in paires {
+                d.extend(u32::to_le_bytes(h));
+                d.extend(u32::to_le_bytes(v));
+            }
+            let fin = d.len() as u32;
+            d[8..12].copy_from_slice(&fin.to_le_bytes());
+            fs::write(dossier.join("caption.sav"), d).unwrap();
+            date_vignette(&dossier.join("progress.sav"))
+        };
+        let soir = ecrire("slot_00", [2026, 11, 28, 23, 29, 2]);
+        let avant = ecrire("slot_05", [2026, 11, 28, 23, 14, 18]);
+        let lendemain = ecrire("slot_01", [2026, 11, 29, 0, 0, 1]);
+        assert!(soir.is_some() && soir > avant && lendemain > soir);
+        assert_eq!(date_vignette(&base.join("absent/progress.sav")), None);
+        // a caption.sav being rewritten (unreadable for a moment) keeps the date last read; a missing one has none
+        let mut dates = HashMap::new();
+        let p = base.join("slot_00/progress.sav");
+        assert_eq!(date_retenue(&mut dates, &p), soir);
+        fs::write(base.join("slot_00/caption.sav"), b"").unwrap();
+        assert_eq!(date_retenue(&mut dates, &p), soir);
+        assert_eq!(
+            date_retenue(&mut dates, &base.join("absent/progress.sav")),
+            None
+        );
     }
 }
