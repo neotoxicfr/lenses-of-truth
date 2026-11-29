@@ -423,6 +423,9 @@ pub fn marquer(d: &[u8], test: &Test, fait: bool) -> Result<Vec<u8>, String> {
             cles.retain(|&c| c != *k && !(gs && c == k + 2));
             if fait {
                 cles.push(*k);
+                if gs {
+                    cles.push(k + 2); // les deux clés, comme le jeu quand on la tue (la seconde fait compter la carte)
+                }
             }
             // triée, comme le jeu l'écrit : une clé hors ordre est ignorée au chargement et perdue à la sauvegarde
             cles.sort_unstable();
@@ -1133,7 +1136,7 @@ mod tests {
         assert_eq!(lu(&non).cles, HashSet::from([7]));
         assert_eq!(
             lu(&marquer(&non, &gs, true).unwrap()).cles,
-            HashSet::from([7, 42])
+            HashSet::from([7, 42, 44])
         );
         assert!(marquer(&d, &Test::Bool(0x3333_3333, 0), true).is_err());
         assert!(marquer(&d, &Test::Jamais, true).is_err());
