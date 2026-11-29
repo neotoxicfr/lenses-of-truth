@@ -707,12 +707,20 @@ fn verifie(t: &Test, s: &Save) -> bool {
 }
 
 /// The Longshot launcher's folder (the one with launcher-settings.json): the « lanceur » setting, else
-/// LONGSHOT_LAUNCHER_HOME, else on Linux its default place, $XDG_DATA_HOME/longshot/launcher
-/// (~/.local/share/longshot/launcher).
+/// LONGSHOT_LAUNCHER_HOME, else its default place: %LOCALAPPDATA%\LongshotLauncher on Windows,
+/// $XDG_DATA_HOME/longshot/launcher (~/.local/share/longshot/launcher) on Linux. A portable launcher is not found:
+/// its save folder is chosen in the settings.
 pub fn dossier_lanceur() -> Option<PathBuf> {
     lire_reglage("lanceur")
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("LONGSHOT_LAUNCHER_HOME").map(PathBuf::from))
+        // Windows: where an installed launcher keeps its data (the launcher's home::resolve), the usual case
+        .or_else(|| {
+            cfg!(windows)
+                .then(|| std::env::var_os("LOCALAPPDATA"))
+                .flatten()
+                .map(|d| PathBuf::from(d).join("LongshotLauncher"))
+        })
         .or_else(|| donnees_longshot().map(|d| d.join("launcher")))
 }
 
@@ -866,20 +874,36 @@ pub fn il_y_a(quand: SystemTime) -> String {
     texte.trim().to_string()
 }
 
-/// « Slot 1 (current game) »: the slot (slot_00 = the first one), and the folder where the game wrote it.
-pub fn nom_slot(p: &Path) -> String {
+/// « Slot 1 »: the slot as the game numbers it (slot_00 = the first one).
+pub fn numero_slot(p: &Path) -> String {
     let dossier = p
         .parent()
         .and_then(|d| d.file_name())
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let slot = match dossier
+    match dossier
         .strip_prefix("slot_")
         .and_then(|n| n.parse::<u32>().ok())
     {
         Some(n) => format!("{} {}", t("Emplacement", "Slot"), n + 1),
         None => dossier,
-    };
+    }
+}
+
+/// A `date_vignette` number as « 29/11/2026 20:56 » (French) or « 2026-11-29 20:56 » (English).
+pub fn texte_date(v: u64) -> String {
+    let (mi, h, j) = (v / 60 % 60, v / 3600 % 24, v / 86400 % 32);
+    let (mo, a) = (v / 86400 / 32 % 13, v / 86400 / 32 / 13);
+    if anglais() {
+        format!("{a}-{mo:02}-{j:02} {h:02}:{mi:02}")
+    } else {
+        format!("{j:02}/{mo:02}/{a} {h:02}:{mi:02}")
+    }
+}
+
+/// « Slot 1 (current game) »: the slot (slot_00 = the first one), and the folder where the game wrote it.
+pub fn nom_slot(p: &Path) -> String {
+    let slot = numero_slot(p);
     let travail = p.components().any(|c| c.as_os_str() == "save-work");
     format!(
         "{} ({})",
@@ -1029,6 +1053,8 @@ pub struct Suivi {
     pub recents: Vec<Recent>,
     /// The save folder chosen in the settings (else: found on its own, `candidats`).
     pub dossier: Option<PathBuf>,
+    /// The slot chosen at the top of the window (« slot » setting, `identite_slot`), else the most recent one.
+    pub slot: Option<String>,
     fixe: Option<PathBuf>,
     avant: HashMap<String, Vec<bool>>, // per slot: what was done at the last read
     vu: Option<(PathBuf, SystemTime, u64)>,
@@ -1055,6 +1081,7 @@ impl Suivi {
             actuel: None,
             recents: vec![],
             dossier: lire_reglage_dossier(),
+            slot: lire_reglage("slot"),
             fixe,
             avant: HashMap::new(),
             vu: None,
@@ -1152,20 +1179,53 @@ impl Suivi {
         ))
     }
 
+    /// The progress.sav files followed: those of the chosen slot (both copies, save and save-work) when it is still
+    /// there, else every slot found (the folder chosen in the settings, else `candidats`).
+    fn fichiers(&self) -> Vec<PathBuf> {
+        let tous = match &self.dossier {
+            Some(d) => progress_dans(d),
+            None => candidats(),
+        };
+        let Some(slot) = &self.slot else { return tous };
+        let siens: Vec<PathBuf> = tous
+            .iter()
+            .filter(|p| identite_slot(p) == *slot)
+            .cloned()
+            .collect();
+        if siens.is_empty() { tous } else { siens }
+    }
+
+    /// Every slot found, the most recent first: (key for `slot`, its most recent copy, the date the game wrote).
+    pub fn emplacements(&self) -> Vec<(String, PathBuf, Option<u64>)> {
+        let mut out: Vec<(String, PathBuf, Option<u64>)> = vec![];
+        let tous = match &self.dossier {
+            Some(d) => progress_dans(d),
+            None => candidats(),
+        };
+        for p in tous {
+            let (cle, d) = (identite_slot(&p), date_vignette(&p));
+            match out.iter_mut().find(|e| e.0 == cle) {
+                Some(e) if d > e.2 => (e.1, e.2) = (p, d),
+                Some(_) => {}
+                None => out.push((cle, p, d)),
+            }
+        }
+        out.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| a.1.cmp(&b.1)));
+        out
+    }
+
     /// Reads again if the most recent save changed; true if the display must change. A file the game is still
     /// writing (unreadable) is read at the next round; the previous state stays on screen.
     pub fn tick(&mut self) -> bool {
         let plus_recent = match &self.fixe {
             Some(p) => date(p).map(|d| (p.clone(), d)),
-            None => match &self.dossier {
-                Some(d) => progress_dans(d),
-                None => candidats(),
-            }
-            .into_iter()
-            .filter_map(|p| date(&p).map(|d| (p, d)))
-            // the date the game wrote first (see `date_vignette`), then the file's: the save-work copy of a slot
-            // wins over its save
-            .max_by_key(|(p, (t, _))| (date_retenue(&mut self.dates, p), *t)),
+            None => self
+                .fichiers()
+                .into_iter()
+                .filter_map(|p| date(&p).map(|d| (p, d)))
+                // the date the game wrote first (see `date_vignette`), then the file's: the save-work copy of a slot
+                // wins over its save
+                .max_by_key(|(p, (t, _))| (date_retenue(&mut self.dates, p), *t)),
         };
         let Some((p, (t, taille))) = plus_recent else {
             let avait = self.actuel.take().is_some();
@@ -1492,32 +1552,66 @@ mod tests {
         assert_ne!(identite_slot(a), identite_slot(c));
     }
 
+    /// Writes `dossier`/caption.sav holding only its date (year, month, day, hour, minute, second); its `date_vignette`.
+    fn ecrire_vignette(dossier: &Path, date: [u32; 6]) -> Option<u64> {
+        fs::create_dir_all(dossier).unwrap();
+        let mut d = vec![0u8; 0x20];
+        d[..4].copy_from_slice(&MAGIC.to_le_bytes());
+        let paires = [
+            (0x2785_3BF7, date[4]),
+            (0x9811_A3F7, date[0]),
+            (0xDFD8_40D3, date[1]),
+            (0xBD46_F485, date[2]),
+            (0x23F3_D75E, date[3]),
+            (0x5EE5_0BED, date[5]),
+        ];
+        for (h, v) in paires {
+            d.extend(u32::to_le_bytes(h));
+            d.extend(u32::to_le_bytes(v));
+        }
+        let fin = d.len() as u32;
+        d[8..12].copy_from_slice(&fin.to_le_bytes());
+        fs::write(dossier.join("caption.sav"), d).unwrap();
+        date_vignette(&dossier.join("progress.sav"))
+    }
+
+    /// The slot list has each slot once (its save and save-work copies together), the most recent first; a chosen
+    /// slot is the only one followed, and one no longer there gives way to all of them.
+    #[test]
+    fn choisir_un_emplacement() {
+        let base = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/test-choix");
+        let _ = fs::remove_dir_all(&base);
+        for (dossier, date) in [
+            ("save/acc/slot_00", [2026, 11, 28, 20, 0, 0]),
+            ("save-work/acc/slot_00", [2026, 11, 29, 21, 5, 0]),
+            ("save/acc/slot_05", [2026, 11, 29, 9, 0, 0]),
+        ] {
+            let d = base.join(dossier);
+            ecrire_vignette(&d, date);
+            fs::write(d.join("progress.sav"), b"").unwrap();
+        }
+        let mut s = Suivi::new(charger_catalogue(None).unwrap(), None);
+        s.dossier = Some(base.clone());
+        s.slot = None;
+        let liste = s.emplacements();
+        assert_eq!(liste.len(), 2);
+        assert!(liste[0].1.ends_with("save-work/acc/slot_00/progress.sav"));
+        assert!(liste[1].1.ends_with("save/acc/slot_05/progress.sav"));
+        assert_eq!(s.fichiers().len(), 3);
+        s.slot = Some(liste[1].0.clone());
+        assert_eq!(s.fichiers(), [liste[1].1.clone()]);
+        s.slot = Some("ailleurs".into());
+        assert_eq!(s.fichiers().len(), 3);
+        if !anglais() {
+            assert_eq!(texte_date(liste[0].2.unwrap()), "29/11/2026 21:05");
+        }
+    }
+
     /// The latest save is the one the game dated last in caption.sav, not the last file copied by the launcher.
     #[test]
     fn date_vignette_ordonne_les_sauvegardes() {
         let base = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/test-vignette");
-        let ecrire = |slot: &str, date: [u32; 6]| {
-            let dossier = base.join(slot);
-            fs::create_dir_all(&dossier).unwrap();
-            let mut d = vec![0u8; 0x20];
-            d[..4].copy_from_slice(&MAGIC.to_le_bytes());
-            let paires = [
-                (0x2785_3BF7, date[4]),
-                (0x9811_A3F7, date[0]),
-                (0xDFD8_40D3, date[1]),
-                (0xBD46_F485, date[2]),
-                (0x23F3_D75E, date[3]),
-                (0x5EE5_0BED, date[5]),
-            ];
-            for (h, v) in paires {
-                d.extend(u32::to_le_bytes(h));
-                d.extend(u32::to_le_bytes(v));
-            }
-            let fin = d.len() as u32;
-            d[8..12].copy_from_slice(&fin.to_le_bytes());
-            fs::write(dossier.join("caption.sav"), d).unwrap();
-            date_vignette(&dossier.join("progress.sav"))
-        };
+        let ecrire = |slot: &str, date: [u32; 6]| ecrire_vignette(&base.join(slot), date);
         let soir = ecrire("slot_00", [2026, 11, 28, 23, 29, 2]);
         let avant = ecrire("slot_05", [2026, 11, 28, 23, 14, 18]);
         let lendemain = ecrire("slot_01", [2026, 11, 29, 0, 0, 1]);
