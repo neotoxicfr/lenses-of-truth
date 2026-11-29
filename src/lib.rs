@@ -376,8 +376,8 @@ pub fn lire_save(d: &[u8]) -> Option<Save> {
         }
         o += 8;
     }
-    // the key list follows the table (a damaged file pointing inside it is not read) and ends with a 0: a file cut
-    // before it is still being written (None, read again later)
+    // the key list follows the table (a damaged file pointing inside it is not read) and ends with a 0 at the very end
+    // of the file: a file cut before it, or whose list is still zeros, is still being written (None, read again later)
     let mut p = debut_cles.filter(|&p| p >= fin)?;
     loop {
         let k = u64::from_le_bytes(d.get(p..p + 8)?.try_into().ok()?);
@@ -387,7 +387,7 @@ pub fn lire_save(d: &[u8]) -> Option<Save> {
         }
         cles.insert(k);
     }
-    Some(Save { vals, cles })
+    (p == d.len()).then_some(Save { vals, cles })
 }
 
 /// The save `d` with item `e` done, as the game itself would have it: its effects (catalogue column 11, worked out from
@@ -1367,6 +1367,11 @@ mod tests {
         d.extend_from_slice(&0u64.to_le_bytes());
         let s = lire_save(&d).expect("complete");
         assert!(s.cles.contains(&7) && s.vals.get(&5) == Some(&1));
+        // the file at its full size but its key list still zeros: the list would look empty, every key-based line
+        // undone, then done again at the next read
+        let mut vide = d.clone();
+        vide[0x38..].fill(0);
+        assert!(lire_save(&vide).is_none(), "key list still zeros");
     }
 
     /// Two copies under the same name in the same instant: the second gets its own file, the first is kept.
