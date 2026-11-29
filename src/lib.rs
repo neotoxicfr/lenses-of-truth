@@ -46,6 +46,8 @@ pub struct Element {
     /// The kind of item (column 10, a key of `GENRES`): an area is shown grouped by kind.
     pub genre: String,
     pub test: Test,
+    /// What the game writes when it is done (column 11, see `completer`); empty: unknown, the line cannot be ticked.
+    pub effets: String,
     /// What you need to do it: paths (one is enough), each a list of requirements
     /// (all needed), each a choice of tests. Empty: nothing to check.
     pub requis: Vec<Vec<Vec<Test>>>,
@@ -310,6 +312,7 @@ pub fn lire_catalogue(texte: &str, origine: &str) -> Result<Catalogue, String> {
                         .to_string(),
                     genre: ch.get(9).unwrap_or(&"coffre").to_string(),
                     test: lire_test(ch[4]).map_err(erreur)?,
+                    effets: ch.get(10).unwrap_or(&"").to_string(),
                     requis,
                 });
             }
@@ -368,95 +371,210 @@ pub fn lire_save(d: &[u8]) -> Option<Save> {
     Some(Save { vals, cles })
 }
 
-/// The save `d` with the item of test `test` marked done (or not done): a value of the table set in place (Bool,
-/// Enum, Int), or a key added to or taken off the 64-bit key list at the end of the file. Checked by reading the result
-/// back. The game keeps no checksum (FORMAT.md, « Ce que dit le code »).
-pub fn marquer(d: &[u8], test: &Test, fait: bool) -> Result<Vec<u8>, String> {
+/// The save `d` with item `e` done, as the game itself would have it: its effects (catalogue column 11, worked out from
+/// the game's event flows and item table, the same as the Longshot launcher's) applied in order. Refused for an item done
+/// already (there is no going back) or not feasible yet (the save would hold a state the game cannot reach). The result
+/// must read back with the item done, else nothing comes out. The game keeps no checksum (FORMAT.md).
+///
+/// Effects, « ; » between them: `set H V`; `step H V O1,O2…` (a quest step, never backwards in the order O);
+/// `from H V O…` (the following ones only if step H was before V at the start); `key K`; `stock S N CAP` (a counter
+/// raised by N within CAP, or lowered for a negative N; CAP = `max:M` or `bag:H1=T1,H2=T2…[|base:B]`, the largest bag
+/// held); `fill S CAP`; `piece P L M` (a Piece of Heart: four make a heart); `container L M`; `heal L M`;
+/// `bottle OK1:ITEM1,… EMPTY FULL` (the first empty bottle filled; none empty: nothing filled).
+pub fn completer(d: &[u8], e: &Element) -> Result<Vec<u8>, String> {
     let s = lire_save(d).ok_or(t("sauvegarde illisible", "unreadable save"))?;
-    let mut d = d.to_vec();
-    let mut poser = |h: u32, v: u32| -> Result<(), String> {
-        let fin = (u32_a(&d, 8).unwrap_or(0) as usize).min(d.len());
-        let mut section = u32::MAX;
-        for o in (0x20..fin.saturating_sub(7)).step_by(8) {
-            match u32_a(&d, o) {
-                Some(0) => section = u32_a(&d, o + 4).unwrap_or(u32::MAX),
-                Some(x) if x == h && section != SECTION_CLES => {
-                    d[o + 4..o + 8].copy_from_slice(&v.to_le_bytes());
-                    return Ok(());
-                }
-                _ => {}
-            }
-        }
-        Err(t(
-            "valeur absente de la sauvegarde",
-            "value missing from the save",
+    if verifie(&e.test, &s) {
+        return Err(t("cette ligne est déjà faite", "this line is done already").into());
+    }
+    if !faisable(e, &s) {
+        return Err(t(
+            "pas encore faisable dans cette sauvegarde",
+            "not feasible yet in this save",
         )
-        .into())
-    };
-    let actuelle = |h: &u32, def: &u32| *s.vals.get(h).unwrap_or(def);
-    match test {
-        Test::Bool(h, _) => poser(*h, u32::from(fait))?,
-        Test::Enum(h, def, f) => poser(*h, if fait { *f } else { *def })?,
-        Test::Min(h, def, n) => poser(*h, if fait { actuelle(h, def).max(*n) } else { *def })?,
-        Test::Parmi(h, def, v) => match v.first() {
-            Some(&premier) => poser(*h, if fait { premier } else { *def })?,
-            None => return Err(t("rien à poser", "nothing to set").into()),
-        },
-        Test::Gs(k) | Test::Cle(k) => {
-            // the key list: from the offset the last pair of the Bool64bitKey section gives, ended by a 0
-            let mut debut = None;
-            let (mut section, fin) = (u32::MAX, u32_a(&d, 8).unwrap_or(0) as usize);
-            for o in (0x20..fin.min(d.len()).saturating_sub(7)).step_by(8) {
-                match (u32_a(&d, o), u32_a(&d, o + 4)) {
-                    (Some(0), Some(n)) => section = n,
-                    (Some(CLES_HASH), Some(v)) if section == SECTION_CLES => {
-                        debut = Some(v as usize)
-                    }
-                    _ => {}
-                }
+        .into());
+    }
+    if e.effets.is_empty() {
+        return Err(t(
+            "ce que donne cette ligne n'est pas connu",
+            "what this line gives is not known",
+        )
+        .into());
+    }
+    let illisible = || t("liste des clés illisible", "unreadable key list").to_string();
+    // where each value sits in the table (the first pair of a hash wins, as the game reads it), and the key list
+    let (fin, mut section, mut debut) = (
+        (u32_a(d, 8).unwrap_or(0) as usize).min(d.len()),
+        u32::MAX,
+        None,
+    );
+    let mut place: HashMap<u32, usize> = HashMap::new();
+    for o in (0x20..fin.saturating_sub(7)).step_by(8) {
+        match (u32_a(d, o), u32_a(d, o + 4)) {
+            (Some(0), Some(n)) => section = n,
+            (Some(CLES_HASH), Some(v)) if section == SECTION_CLES => debut = Some(v as usize),
+            (Some(h), Some(_)) if section != SECTION_CLES => {
+                place.entry(h).or_insert(o + 4);
             }
-            let debut = debut
-                .filter(|&p| p > 0 && p <= d.len())
-                .ok_or(t("liste des clés introuvable", "key list not found"))?;
-            let (mut cles, mut p) = (vec![], debut);
-            loop {
-                let k =
-                    u64::from_le_bytes(d.get(p..p + 8).ok_or("?")?.try_into().map_err(|_| "?")?);
-                p += 8;
-                if k == 0 {
-                    break;
-                }
-                cles.push(k);
-            }
-            let suite = d[p..].to_vec(); // nothing follows the list in the game's files; kept if it ever does
-            let gs = matches!(test, Test::Gs(_));
-            cles.retain(|&c| c != *k && !(gs && c == k + 2));
-            if fait {
-                cles.push(*k);
-                if gs {
-                    cles.push(k + 2); // les deux clés, comme le jeu quand on la tue (la seconde fait compter la carte)
-                }
-            }
-            // triée, comme le jeu l'écrit : une clé hors ordre est ignorée au chargement et perdue à la sauvegarde
-            cles.sort_unstable();
-            d.truncate(debut);
-            for c in cles.iter().chain([&0]) {
-                d.extend(c.to_le_bytes());
-            }
-            d.extend(suite);
-        }
-        // deux cases pour le même objet : la première suffit pour « fait » (le retour arrière n'existe pas)
-        Test::Ou(v) if fait && !v.is_empty() => return marquer(&d, &v[0], true),
-        Test::Pas(_) | Test::Ou(_) | Test::Jamais => {
-            return Err(t(
-                "cette ligne ne se lit pas dans la sauvegarde",
-                "this line is not read from the save",
-            )
-            .into());
+            _ => {}
         }
     }
-    match lire_save(&d) {
-        Some(s) if verifie(test, &s) == fait => Ok(d),
+    let debut = debut
+        .filter(|&p| p > 0 && p <= d.len())
+        .ok_or_else(illisible)?;
+    let (mut cles, mut p) = (vec![], debut);
+    loop {
+        let k = u64::from_le_bytes(
+            d.get(p..p + 8)
+                .ok_or_else(illisible)?
+                .try_into()
+                .map_err(|_| illisible())?,
+        );
+        p += 8;
+        if k == 0 {
+            break;
+        }
+        cles.push(k);
+    }
+    let mut out = d[..debut].to_vec();
+    let lire = |out: &[u8], h: u32| place.get(&h).and_then(|&o| u32_a(out, o)).unwrap_or(0);
+    let poser = |out: &mut Vec<u8>, h: u32, v: u32| -> Result<(), String> {
+        let o = *place.get(&h).ok_or_else(|| {
+            format!(
+                "{} {h}",
+                t(
+                    "valeur absente de la sauvegarde :",
+                    "value missing from the save:"
+                )
+            )
+        })?;
+        out[o..o + 4].copy_from_slice(&v.to_le_bytes());
+        Ok(())
+    };
+    let n = |x: Option<&&str>| -> Result<u32, String> {
+        x.ok_or("?")?.parse().map_err(|_| "?".to_string())
+    };
+    let plafond = |out: &[u8], spec: &str| -> Result<u32, String> {
+        if let Some(m) = spec.strip_prefix("max:") {
+            return m.parse().map_err(|_| "?".to_string());
+        }
+        let spec = spec.strip_prefix("bag:").ok_or("?")?;
+        let (sacs, base) = spec.split_once("|base:").unwrap_or((spec, "0"));
+        let mut mieux = None;
+        for b in sacs.split(',').filter(|b| !b.is_empty()) {
+            let (h, taille) = b.split_once('=').ok_or("?")?;
+            if lire(out, h.parse().map_err(|_| "?")?) != 0 {
+                mieux = mieux.max(Some(taille.parse::<u32>().map_err(|_| "?")?));
+            }
+        }
+        match mieux {
+            Some(b) => Ok(b),
+            None => base.parse().map_err(|_| "?".to_string()),
+        }
+    };
+    let ordre = |x: Option<&&str>| -> Result<Vec<u32>, String> {
+        x.ok_or("?")?
+            .split(',')
+            .map(|v| v.parse().map_err(|_| "?".to_string()))
+            .collect()
+    };
+    let rang = |o: &[u32], v: u32| o.iter().position(|x| *x == v);
+    let (mut actif, mut au_depart) = (true, HashMap::new());
+    for op in e.effets.split(';').map(str::trim).filter(|o| !o.is_empty()) {
+        let a: Vec<&str> = op.split(' ').collect();
+        match a[0] {
+            "from" => {
+                let (h, v, o) = (n(a.get(1))?, n(a.get(2))?, ordre(a.get(3))?);
+                let etait = *au_depart.entry(h).or_insert_with(|| lire(&out, h));
+                actif = match (rang(&o, etait), rang(&o, v)) {
+                    (Some(w), Some(c)) => w < c,
+                    _ => true,
+                };
+            }
+            _ if !actif => {}
+            "set" => poser(&mut out, n(a.get(1))?, n(a.get(2))?)?,
+            "step" => {
+                let (h, v, o) = (n(a.get(1))?, n(a.get(2))?, ordre(a.get(3))?);
+                let avance = match (rang(&o, lire(&out, h)), rang(&o, v)) {
+                    (Some(w), Some(c)) => w < c,
+                    _ => true,
+                };
+                if avance {
+                    poser(&mut out, h, v)?;
+                }
+            }
+            "key" => {
+                let k: u64 = a.get(1).ok_or("?")?.parse().map_err(|_| "?")?;
+                if !cles.contains(&k) {
+                    cles.push(k);
+                }
+            }
+            "stock" => {
+                let h = n(a.get(1))?;
+                let par: i64 = a.get(2).ok_or("?")?.parse().map_err(|_| "?")?;
+                let maintenant = i64::from(lire(&out, h));
+                let haut = i64::from(plafond(&out, a.get(3).copied().unwrap_or("max:0"))?);
+                let v = if par > 0 {
+                    (maintenant + par).min(haut.max(maintenant))
+                } else {
+                    (maintenant + par).max(0)
+                };
+                poser(&mut out, h, v as u32)?;
+            }
+            "fill" => {
+                let v = plafond(&out, a.get(2).copied().unwrap_or("max:0"))?;
+                poser(&mut out, n(a.get(1))?, v)?;
+            }
+            "piece" => {
+                let (q, l, m) = (n(a.get(1))?, n(a.get(2))?, n(a.get(3))?);
+                if lire(&out, q) + 1 >= 4 {
+                    let max = lire(&out, m) + 4;
+                    poser(&mut out, q, 0)?;
+                    poser(&mut out, m, max)?;
+                    poser(&mut out, l, max)?;
+                } else {
+                    let v = lire(&out, q) + 1;
+                    poser(&mut out, q, v)?;
+                }
+            }
+            "container" => {
+                let (l, m) = (n(a.get(1))?, n(a.get(2))?);
+                let max = lire(&out, m) + 4;
+                poser(&mut out, m, max)?;
+                poser(&mut out, l, max)?;
+            }
+            "heal" => {
+                let max = lire(&out, n(a.get(2))?);
+                poser(&mut out, n(a.get(1))?, max)?;
+            }
+            "bottle" => {
+                let (vide, plein) = (n(a.get(2))?, n(a.get(3))?);
+                // no empty bottle: nothing filled, the rest still done (a Big Poe is sold, its bottle empties again)
+                for paire in a.get(1).ok_or("?")?.split(',') {
+                    let (ok, it) = paire.split_once(':').ok_or("?")?;
+                    let (ok, it): (u32, u32) =
+                        (ok.parse().map_err(|_| "?")?, it.parse().map_err(|_| "?")?);
+                    if lire(&out, ok) != 0 && lire(&out, it) == vide {
+                        poser(&mut out, it, plein)?;
+                        break;
+                    }
+                }
+            }
+            autre => {
+                return Err(format!(
+                    "{} {autre}",
+                    t("effet inconnu :", "unknown effect:")
+                ));
+            }
+        }
+    }
+    // triée, comme le jeu l'écrit : une clé hors ordre est ignorée au chargement et perdue à la sauvegarde suivante
+    cles.sort_unstable();
+    for c in cles.iter().chain([&0]) {
+        out.extend(c.to_le_bytes());
+    }
+    out.extend(&d[p..]); // nothing follows the list in the game's files; kept if it ever does
+    match lire_save(&out) {
+        Some(s) if verifie(&e.test, &s) => Ok(out),
         _ => Err(t(
             "la modification ne se relit pas",
             "the change does not read back",
@@ -844,10 +962,11 @@ impl Suivi {
         }
     }
 
-    /// Marks item `k` done (or not) in the save shown, game closed: each copy of the slot (save, and save-work if
-    /// there is one) is first copied to the « lenses-of-truth-copies » folder next to the settings, then written
-    /// through a temporary file. Says where the copies went.
-    pub fn marquer(&mut self, k: usize, fait: bool) -> Result<String, String> {
+    /// Ticks item `k` in the save shown, game closed, giving what the game gives (`completer`); there is no going
+    /// back. The slot shown and its twin in the other folder (save, save-work) get the same result, each first copied
+    /// to the « lenses-of-truth-copies » folder next to the settings, then written through a temporary file. Says where
+    /// the copies went.
+    pub fn cocher(&mut self, k: usize) -> Result<String, String> {
         if jeu_ouvert() {
             return Err(t(
                 "Ferme le jeu avant de modifier la sauvegarde : il écrirait la sienne par-dessus.",
@@ -856,7 +975,8 @@ impl Suivi {
             .into());
         }
         let e = self.actuel.as_ref().ok_or("?")?;
-        let test = &self.cat.elements.get(k).ok_or("?")?.test;
+        let element = self.cat.elements.get(k).ok_or("?")?;
+        let apres = completer(&fs::read(&e.chemin).map_err(|x| x.to_string())?, element)?;
         let copies = fichier_reglages()
             .ok_or("?")?
             .with_file_name("lenses-of-truth-copies");
@@ -876,7 +996,6 @@ impl Suivi {
             .collect();
         for p in [e.chemin.clone(), jumeau].iter().filter(|p| p.is_file()) {
             let avant = fs::read(p).map_err(|x| x.to_string())?;
-            let apres = marquer(&avant, test, fait)?;
             let slot = p
                 .parent()
                 .and_then(|d| d.file_name())
@@ -1061,6 +1180,7 @@ mod tests {
             zone: String::new(),
             genre: String::new(),
             test: Test::Jamais,
+            effets: String::new(),
             requis: vec![],
         };
         assert!(faisable(&e, &save));
@@ -1121,9 +1241,20 @@ mod tests {
         assert!(s.cles.contains(&7) && s.vals.get(&5) == Some(&1));
     }
 
-    /// Ticking and unticking a flag, a quest step and a Gold Skulltula changes only that, and reads back.
+    /// A save whose quest `q` is at step `v` (test helper).
+    fn lu_quete(d: &[u8], q: u32, v: u32) -> Vec<u8> {
+        let mut d = d.to_vec();
+        let o = (0x20..d.len() - 7)
+            .step_by(8)
+            .find(|&o| u32_a(&d, o) == Some(q))
+            .unwrap();
+        d[o + 4..o + 8].copy_from_slice(&v.to_le_bytes());
+        d
+    }
+
+    /// Ticking a line gives what the game gives, in order, and reads back; done, not feasible or unknown: refused.
     #[test]
-    fn marquer_coche_et_decoche() {
+    fn cocher_donne_ce_que_le_jeu_donne() {
         // header, Bool section (one flag), Enum section (one quest), key section (the list's offset), then the list
         let (drapeau, quete) = (0x1111_1111, 0x2222_2222);
         let mut d = vec![0u8; 0x20];
@@ -1150,23 +1281,59 @@ mod tests {
             d.extend(k.to_le_bytes());
         }
         let lu = |d: &[u8]| lire_save(d).unwrap();
-        let b = Test::Bool(drapeau, 0);
-        let oui = marquer(&d, &b, true).unwrap();
-        assert!(verifie(&b, &lu(&oui)) && oui.len() == d.len());
-        assert!(!verifie(&b, &lu(&marquer(&oui, &b, false).unwrap())));
-        let q = Test::Enum(quete, 5, 9);
-        assert_eq!(lu(&marquer(&d, &q, true).unwrap()).vals[&quete], 9);
-        // a Gold Skulltula: done by its key or key + 2; untick takes both off, tick adds the key
-        let gs = Test::Gs(42);
-        assert!(verifie(&gs, &lu(&d)));
-        let non = marquer(&d, &gs, false).unwrap();
-        assert_eq!(lu(&non).cles, HashSet::from([7]));
-        assert_eq!(
-            lu(&marquer(&non, &gs, true).unwrap()).cles,
-            HashSet::from([7, 42, 44])
+        let ligne = |test: String, besoins: &str, effets: String| {
+            lire_catalogue(
+                &format!(
+                    "#chapitre\t0\tUn\tOne\n0\tField\tL\t\t{test}\t{besoins}\t\t\t\t\t{effets}\n"
+                ),
+                "essai",
+            )
+            .unwrap()
+            .elements
+            .remove(0)
+        };
+        // what the game gives: a flag, a quest step moved on, two keys (the list stays sorted, as the game writes it)
+        let e = ligne(
+            format!("bool {drapeau} 0"),
+            "",
+            format!("set {drapeau} 1 ; step {quete} 9 5,9 ; key 50 ; key 3"),
         );
-        assert!(marquer(&d, &Test::Bool(0x3333_3333, 0), true).is_err());
-        assert!(marquer(&d, &Test::Jamais, true).is_err());
+        let fait = completer(&d, &e).unwrap();
+        let s = lu(&fait);
+        assert_eq!((s.vals[&drapeau], s.vals[&quete]), (1, 9));
+        let liste: Vec<u64> = fait[fin..]
+            .chunks(8)
+            .map(|c| u64::from_le_bytes(c.try_into().unwrap()))
+            .collect();
+        assert_eq!(liste, [3, 7, 44, 50, 0]);
+        // no going back, nothing before it is feasible, nothing when what it gives is unknown
+        assert!(completer(&fait, &e).is_err(), "done already");
+        let pas_encore = ligne(
+            format!("bool {drapeau} 0"),
+            "bool 858993459 0",
+            format!("set {drapeau} 1"),
+        );
+        assert!(completer(&d, &pas_encore).is_err(), "not feasible yet");
+        assert!(completer(&d, &ligne(format!("bool {drapeau} 0"), "", String::new())).is_err());
+        // a quest step never goes backwards, and a change that does not read back is refused
+        let arriere = ligne(
+            format!("bool {drapeau} 0"),
+            "",
+            format!("step {quete} 5 5,9 ; set {drapeau} 1"),
+        );
+        assert_eq!(
+            lu(&completer(&lu_quete(&d, quete, 9), &arriere).unwrap()).vals[&quete],
+            9
+        );
+        let rien = ligne(
+            format!("bool {drapeau} 0"),
+            "",
+            format!("step {quete} 9 5,9"),
+        );
+        assert!(
+            completer(&d, &rien).is_err(),
+            "the line still reads not done"
+        );
     }
 
     /// The same slot read from « save » or « save-work » is one slot; two profiles are two.

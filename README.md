@@ -90,9 +90,11 @@ many slots it found.
 - **Search**: by item, place or anything in the description.
 - **Settings**: language (Auto, English, French), *follow the area you are in*, updates, the save folder, and *Change
   the save*.
-- **Change the save** (off by default, game closed only): a click on a line's mark ticks or unticks it in the save. It
-  sets the field the game reads, without giving the item or moving on what depends on it. A copy of the save as it
-  was is kept each time in the `lenses-of-truth-copies` folder next to the settings.
+- **Change the save** (off by default, game closed only): a click on the mark of a feasible line ticks it in the save,
+  as the game itself would: the reward or the content is given (rupees within your wallet, a Piece of Heart that
+  makes a heart at four, a quest that moves on…), the same as the Longshot launcher does. There is no going back, and
+  a line already done or not feasible yet cannot be ticked. A copy of the save as it was is kept each time in the
+  `lenses-of-truth-copies` folder next to the settings.
 - **Updates**: when a newer version is out, a button appears at the top. The Windows program and the AppImage update
   themselves (downloaded from the release, checksum checked, started again); with a .deb or .rpm it opens the release page.
 
@@ -158,8 +160,9 @@ catalogue.tsv ─────┴──────────► what is feasib
   taken in the world. `src/lib.rs` picks the most recently written `progress.sav`, reads it, and tells for each item
   whether it is done and whether it is feasible.
 - **Catalogue.** `catalogue.tsv` holds the 439 items, one per line: chapter, area, name and how to get it (French and
-  English), the "done" test (a save flag, a quest step, a placed object) and the "feasible" tests (paths, each a list
-  of requirements, each a set of alternatives). It is built into the program; `--catalogue PATH` loads another one,
+  English), the "done" test (a save flag, a quest step, a placed object), the "feasible" tests (paths, each a list
+  of requirements, each a set of alternatives) and what the game writes when it is done (the same catalogue as the
+  Longshot launcher's). It is built into the program; `--catalogue PATH` loads another one,
   to try a change without rebuilding.
 - **Window.** [egui](https://github.com/emilk/egui) through eframe; `src/theme.rs` holds the launcher's palette, read
   from its source.
