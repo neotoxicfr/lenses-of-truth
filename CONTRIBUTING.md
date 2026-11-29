@@ -1,6 +1,7 @@
 # Contributing
 
-Thanks for helping. Changes go through a branch and a pull request; GitHub Actions and CodeRabbit check it.
+Thanks for helping. Changes go through a branch and a pull request into `dev`; GitHub Actions and CodeRabbit check it,
+and it is merged once both have. `dev` goes into `main` for a release.
 
 ## Before opening a pull request
 

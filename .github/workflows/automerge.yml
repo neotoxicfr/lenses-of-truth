@@ -1,0 +1,22 @@
+name: Auto-merge
+
+# The owner's pull requests are armed only by a real CodeRabbit review (revue.yml); a new commit disarms them, so the
+# merge waits for the next review. Never any auto-merge into main. No code of the pull request is checked out or run.
+on:
+  pull_request:
+    types: [synchronize]
+
+permissions: {}
+
+jobs:
+  desarmer:
+    if: github.event.pull_request.user.login == github.repository_owner && github.event.pull_request.auto_merge != null
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.html_url }}
+        run: gh pr merge "$PR" --disable-auto

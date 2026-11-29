@@ -4,11 +4,13 @@ language: en-US
 reviews:
   profile: chill
   request_changes_workflow: false
+  commit_status: true # auto-merge into dev waits for a real review (.github/workflows/revue.yml)
   high_level_summary: true
   poem: false
   auto_review:
     enabled: true
     drafts: false
+    base_branches: ["main", "dev"]
   path_filters:
     - "!catalogue.tsv"
     - "!Cargo.lock"

@@ -1,0 +1,71 @@
+name: CodeRabbit review
+
+# The owner's pull requests into dev: auto-merge is armed only by a real CodeRabbit review of the head commit,
+# either a review posted by coderabbitai[bot], or its « CodeRabbit » check concluded in success (a review with no
+# remark posts no review object). A skipped review (fewer than 10 stars, quota, error: skipped, neutral, failure)
+# arms nothing and the pull request stays open; the scheduled run asks for the review once per pull request.
+# check_run and schedule read this file on the default branch.
+on:
+  pull_request_review:
+    types: [submitted]
+  check_run:
+    types: [completed]
+  schedule:
+    - cron: '41 */3 * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  armer:
+    if: >-
+      (github.event_name == 'pull_request_review' && github.event.review.user.login == 'coderabbitai[bot]') ||
+      (github.event_name == 'check_run' && github.event.check_run.app.slug == 'coderabbitai' &&
+       github.event.check_run.conclusion == 'success' && github.event.check_run.pull_requests[0] != null)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      OWNER: ${{ github.repository_owner }}
+      N: ${{ github.event.pull_request.number || github.event.check_run.pull_requests[0].number }}
+      SHA: ${{ github.event.review.commit_id || github.event.check_run.head_sha }}
+    steps:
+      - run: |
+          # Only when the review is on the head commit of an open pull request from the owner into dev.
+          head=$(gh pr view "$N" --json author,baseRefName,headRefName,headRefOid,isDraft,state \
+            --jq "select(.author.login == \"$OWNER\" and .baseRefName == \"dev\" and .headRefOid == \"$SHA\" and (.isDraft | not) and .state == \"OPEN\") | .headRefName")
+          [ -z "$head" ] && { echo "PR #$N: nothing to arm"; exit 0; }
+          # main into dev (sync): a merge commit, so that dev contains main.
+          case "$head" in
+            main|sync/*) gh pr merge "$N" --auto --merge ;;
+            *) gh pr merge "$N" --auto --squash ;;
+          esac
+
+  relance:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: write
+      issues: write
+      checks: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      OWNER: ${{ github.repository_owner }}
+    steps:
+      - run: |
+          marque='<!-- lenses-of-truth:relance-coderabbit -->'
+          gh pr list --base dev --state open --author "$OWNER" --json number,headRefOid,createdAt,isDraft \
+            --jq '.[] | select(.isDraft | not) | select((now - (.createdAt | fromdateiso8601)) > 3600) | "\(.number) \(.headRefOid)"' |
+          while read -r n sha; do
+            relu=$(gh api "repos/$GH_REPO/pulls/$n/reviews" --jq "[.[] | select(.user.login == \"coderabbitai[bot]\" and .commit_id == \"$sha\")] | length")
+            ok=$(gh api "repos/$GH_REPO/commits/$sha/check-runs" --jq '[.check_runs[] | select(.app.slug == "coderabbitai" and .conclusion == "success")] | length')
+            [ "$relu" -gt 0 ] || [ "$ok" -gt 0 ] && continue
+            deja=$(gh api "repos/$GH_REPO/issues/$n/comments" --jq "[.[] | select(.body | contains(\"$marque\"))] | length")
+            [ "$deja" -gt 0 ] && continue
+            gh pr comment "$n" --body "@coderabbitai review
+          $marque"
+          done
