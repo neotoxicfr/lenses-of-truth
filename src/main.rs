@@ -28,6 +28,7 @@ struct Appli {
     relu: Option<Instant>,
     reglages: Option<String>, // the settings window is open: the folder being typed
     a_appliquer: Option<Option<PathBuf>>, // save folder chosen (None inside: found on its own)
+    slot_choisi: Option<Option<String>>, // slot picked at the top (None inside: the most recent), applied at the next frame
     message: String,
     fenetre: String,                // stored window place (« x,y,width,height,max »)
     fenetre_bouge: Option<Instant>, // the window moved: its place is stored one second later (not at every frame)
@@ -103,6 +104,7 @@ impl eframe::App for Appli {
             relu,
             reglages,
             a_appliquer,
+            slot_choisi,
             message,
             fenetre,
             fenetre_bouge,
@@ -135,6 +137,18 @@ impl eframe::App for Appli {
                 ),
             };
             s.dossier = d;
+            *relu = None;
+        }
+        // a slot picked at the top: store it, then read again right away
+        if let Some(c) = slot_choisi.take() {
+            if let Err(e) = ecrire_reglage("slot", c.as_deref().unwrap_or_default()) {
+                *message = format!(
+                    "{} {}",
+                    t("Réglage non enregistré :", "Setting not saved:"),
+                    e
+                );
+            }
+            s.slot = c;
             *relu = None;
         }
         if relu.is_none_or(|t| t.elapsed() >= Duration::from_millis(500)) {
@@ -271,7 +285,48 @@ impl eframe::App for Appli {
             .show_separator_line(false)
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new(nom_slot(&e.chemin)).font(theme::titre(20.0)));
+                    // the slot followed; a click lists the others to follow one of them, or the most recent again
+                    ui.menu_button(
+                        RichText::new(nom_slot(&e.chemin)).font(theme::titre(20.0)),
+                        |ui| {
+                            if ui
+                                .selectable_label(
+                                    s.slot.is_none(),
+                                    t("La plus récente (automatique)", "Most recent (automatic)"),
+                                )
+                                .clicked()
+                            {
+                                *slot_choisi = Some(None);
+                                ui.close();
+                            }
+                            ui.separator();
+                            for (cle, p, d) in s.emplacements() {
+                                let lieu = lieu_du_jeu(&p, cat)
+                                    .map(|l| format!(" · {}", cat.nom_lieu(&l)))
+                                    .unwrap_or_default();
+                                let quand = d
+                                    .map(|d| format!(" · {}", texte_date(d)))
+                                    .unwrap_or_default();
+                                let texte = format!("{}{lieu}{quand}", numero_slot(&p));
+                                if ui
+                                    .selectable_label(
+                                        s.slot.as_deref() == Some(cle.as_str()),
+                                        texte,
+                                    )
+                                    .on_hover_text(p.display().to_string())
+                                    .clicked()
+                                {
+                                    *slot_choisi = Some(Some(cle));
+                                    ui.close();
+                                }
+                            }
+                        },
+                    )
+                    .response
+                    .on_hover_text(t(
+                        "Choisir la sauvegarde suivie",
+                        "Choose the save to follow",
+                    ));
                     ui.label(
                         RichText::new(format!("{} {}", t("sauvegardée", "saved"), il_y_a(e.quand)))
                             .color(theme::ATTENUE),
@@ -1100,6 +1155,7 @@ fn main() -> eframe::Result {
         relu: None,
         reglages: args.iter().any(|a| a == "--reglages").then(String::new),
         a_appliquer: None,
+        slot_choisi: None,
         message: String::new(),
         fenetre: lire_reglage("fenetre").unwrap_or_default(),
         fenetre_bouge: None,
