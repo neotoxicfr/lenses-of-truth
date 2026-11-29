@@ -1,0 +1,920 @@
+//! Lenses of Truth: watches the saves of the Zelda: Ocarina of Time remake (game run by Longshot) and shows live the progress of the most recent one.
+//!
+//! Read only: the tool reads the `progress.sav` files (`save` and `save-work` folders of %APPDATA%\Longshot on Windows,
+//! of the launcher's profiles, of ~/.local/share/longshot/profiles on Linux, or of the folder chosen in the settings)
+//! and writes nothing but its own settings file.
+//! What to do, and the save entry that tells whether it is done, comes from `catalogue.tsv`, written by the extraction tool
+//! (outside this repository) from the game: names, facts and the ids that tell where to look in the save.
+//!
+//! This module reads the catalogue and the saves and follows the most recent one; two ways to show it: `lenses-of-truth` (a window)
+//! and `lenses-of-truth-console` (text in the terminal).
+
+pub mod maj;
+
+use std::collections::{HashMap, HashSet};
+use std::fs;
+
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
+
+const MAGIC: u32 = 0x0102_0304;
+const CLES_HASH: u32 = 0xA3DB_7114; // the Bool64bitKey section entry that gives where the 64-bit keys start
+const SECTION_CLES: u32 = 32; // Bool64bitKey, last of the file's 33 sections
+
+pub enum Test {
+    Bool(u32, u32),            // hash, default value: done when true
+    Enum(u32, u32, u32),       // hash, default, final value: done at the last step
+    Min(u32, u32, u32), // hash, default, threshold: at least that many (Gold Skulltula tokens, rupees)
+    Parmi(u32, u32, Vec<u32>), // hash, default, values: a quest at one of these steps or later (a mask sold)
+    Gs(u64),                   // Gold Skulltula: its key, or the key + 2
+    Cle(u64),
+    Jamais,
+}
+
+pub struct Element {
+    pub chapitre: usize,
+    pub lieu: String,
+    pub libelle: String,
+    pub note: String,
+    /// The same in English (catalogue columns 7 and 8; empty: the French is used)
+    pub libelle_en: String,
+    pub note_en: String,
+    /// The game area where it happens (column 9; empty: the location). Story, side quests and trades are filed there in area mode.
+    pub zone: String,
+    /// The kind of item (column 10, a key of `GENRES`): an area is shown grouped by kind.
+    pub genre: String,
+    pub test: Test,
+    /// What you need to do it: paths (one is enough), each a list of requirements
+    /// (all needed), each a choice of tests. Empty: nothing to check.
+    pub requis: Vec<Vec<Vec<Test>>>,
+}
+
+pub struct Catalogue {
+    pub chapitres: Vec<String>,
+    pub chapitres_en: Vec<String>,
+    pub lieux: HashMap<String, String>,
+    pub lieux_en: HashMap<String, String>,
+    pub stats: HashMap<String, u32>,
+    pub elements: Vec<Element>,
+}
+
+/// The kinds of items, in the order an area shows them: (key, French, English).
+pub const GENRES: &[(&str, &str, &str)] = &[
+    ("histoire", "Histoire", "Story"),
+    ("quete", "Quêtes annexes", "Side quests"),
+    ("jeu", "Mini-jeux", "Minigames"),
+    ("echange", "Échanges", "Trades"),
+    ("coffre", "Coffres", "Chests"),
+    ("coeur", "Fragments de cœur", "Pieces of Heart"),
+    ("fee", "Grandes fées", "Great Fairies"),
+    ("haricot", "Haricots magiques", "Magic beans"),
+    ("spectre", "Gros Spectres", "Big Poes"),
+    ("skulltula", "Skulltulas d'or", "Gold Skulltulas"),
+];
+
+impl Element {
+    /// Rank of its kind in `GENRES` (an unknown kind goes last).
+    pub fn rang_genre(&self) -> usize {
+        GENRES
+            .iter()
+            .position(|g| g.0 == self.genre)
+            .unwrap_or(GENRES.len())
+    }
+    /// The name of its kind, in the chosen language.
+    pub fn nom_genre(&self) -> &'static str {
+        GENRES.get(self.rang_genre()).map_or("?", |g| t(g.1, g.2))
+    }
+    /// The name, in the chosen language.
+    pub fn nom(&self) -> &str {
+        if anglais() && !self.libelle_en.is_empty() {
+            &self.libelle_en
+        } else {
+            &self.libelle
+        }
+    }
+    /// How to get it, in the chosen language.
+    pub fn texte(&self) -> &str {
+        if anglais() && !self.note_en.is_empty() {
+            &self.note_en
+        } else {
+            &self.note
+        }
+    }
+    /// The note in its three parts, in the chosen language: reward, conditions, detail (the catalogue writes
+    /// « reward║conditions║detail »; a note without ║ is all detail). Each may be empty.
+    pub fn parties(&self) -> [&str; 3] {
+        let mut p = self.texte().splitn(3, '║');
+        match (p.next(), p.next(), p.next()) {
+            (Some(r), Some(c), Some(d)) => [r, c, d],
+            (Some(d), _, _) => ["", "", d],
+            _ => ["", "", ""],
+        }
+    }
+}
+
+impl Catalogue {
+    /// A chapter title, in the chosen language.
+    pub fn chapitre(&self, i: usize) -> &str {
+        let en = self
+            .chapitres_en
+            .get(i)
+            .filter(|s| anglais() && !s.is_empty());
+        en.or(self.chapitres.get(i)).map_or("?", |s| s.as_str())
+    }
+    /// A location name (catalogue key), in the chosen language.
+    pub fn nom_lieu<'a>(&'a self, cle: &'a str) -> &'a str {
+        match cle {
+            "Story" => t("Histoire", "Story"),
+            "SideQuests" => t("Quêtes annexes", "Side quests"),
+            _ => {
+                let en = self
+                    .lieux_en
+                    .get(cle)
+                    .filter(|s| anglais() && !s.is_empty());
+                en.or(self.lieux.get(cle)).map_or(cle, |s| s.as_str())
+            }
+        }
+    }
+}
+
+/// The interface language: French (default) or English.
+static ANGLAIS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn anglais() -> bool {
+    ANGLAIS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// The text in the chosen language.
+pub fn t<'a>(fr: &'a str, en: &'a str) -> &'a str {
+    if anglais() { en } else { fr }
+}
+
+/// Applies the « langue » setting: « fr », « en », or « auto » (missing): the Longshot launcher's language
+/// (see `langue_auto_francaise`), else the system's (Windows, or LANG elsewhere). Returns the setting as stored.
+pub fn appliquer_langue() -> String {
+    let reglage = lire_reglage("langue").unwrap_or_else(|| "auto".into());
+    let en = match reglage.as_str() {
+        "fr" => false,
+        "en" => true,
+        _ => !langue_auto_francaise(),
+    };
+    ANGLAIS.store(en, std::sync::atomic::Ordering::Relaxed);
+    reglage
+}
+
+/// « Auto »: does the Longshot launcher speak French, or failing that the system (Windows, or LANG elsewhere)?
+/// The current launcher keeps its language in settings.json « uiLanguage » (null: the system's; its « language »
+/// is the game's); the previous one in launcher-settings.json « language », which it leaves behind.
+fn langue_auto_francaise() -> bool {
+    let lanceur =
+        dossier_lanceur().and_then(|d| match fs::read_to_string(d.join("settings.json")) {
+            Ok(t) => champ_json(&t, "uiLanguage"),
+            Err(_) => champ_json(
+                &fs::read_to_string(d.join("launcher-settings.json")).ok()?,
+                "language",
+            ),
+        });
+    lanceur.map_or_else(francais_systeme, |l| l.starts_with("fr"))
+}
+
+/// The string value of a JSON text's « key » field (None when missing or not a string, null for instance).
+fn champ_json(texte: &str, cle: &str) -> Option<String> {
+    let apres = texte[texte.find(&format!("\"{cle}\""))? + cle.len() + 2..]
+        .trim_start()
+        .strip_prefix(':')?
+        .trim_start()
+        .strip_prefix('"')?;
+    Some(apres[..apres.find('"')?].to_string())
+}
+
+#[cfg(windows)]
+fn francais_systeme() -> bool {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetUserDefaultUILanguage() -> u16;
+    }
+    // SAFETY: Windows function with no argument, which returns a language id
+    (unsafe { GetUserDefaultUILanguage() } & 0x3ff) == 0x0c // LANG_FRENCH
+}
+
+#[cfg(not(windows))]
+fn francais_systeme() -> bool {
+    std::env::var("LANG").is_ok_and(|l| l.starts_with("fr"))
+}
+
+fn nombre<T: std::str::FromStr>(t: Option<&&str>) -> Result<T, String> {
+    t.and_then(|s| s.parse().ok())
+        .ok_or_else(|| format!("nombre attendu : {:?}", t))
+}
+
+/// « bool H D », « enum H D END », « min H D N », « parmi H D V… », « gs ID », « cle ID » (anything else: never done).
+fn lire_test(texte: &str) -> Result<Test, String> {
+    let t: Vec<&str> = texte.split(' ').collect();
+    Ok(match t[0] {
+        "bool" => Test::Bool(nombre(t.get(1))?, nombre(t.get(2))?),
+        "enum" => Test::Enum(nombre(t.get(1))?, nombre(t.get(2))?, nombre(t.get(3))?),
+        "min" => Test::Min(nombre(t.get(1))?, nombre(t.get(2))?, nombre(t.get(3))?),
+        "gs" => Test::Gs(nombre(t.get(1))?),
+        "cle" => Test::Cle(nombre(t.get(1))?),
+        "parmi" => Test::Parmi(
+            nombre(t.get(1))?,
+            nombre(t.get(2))?,
+            t.iter()
+                .skip(3)
+                .map(|v| nombre(Some(v)))
+                .collect::<Result<_, _>>()?,
+        ),
+        _ => Test::Jamais,
+    })
+}
+
+/// The catalogue built into the program (`catalogue.tsv` at the root of the repository, read at compile time).
+pub const CATALOGUE: &str = include_str!("../catalogue.tsv");
+
+/// Reads a catalogue; `origine` names it in error messages.
+pub fn lire_catalogue(texte: &str, origine: &str) -> Result<Catalogue, String> {
+    let mut c = Catalogue {
+        chapitres: vec![],
+        chapitres_en: vec![],
+        lieux: HashMap::new(),
+        lieux_en: HashMap::new(),
+        stats: HashMap::new(),
+        elements: vec![],
+    };
+    for (n, ligne) in texte.lines().enumerate() {
+        let ch: Vec<&str> = ligne.split('\t').collect();
+        let erreur = |e: String| format!("{} ligne {} : {}", origine, n + 1, e);
+        match ch[0] {
+            "" => {}
+            "#chapitre" => {
+                c.chapitres.push(ch.get(2).unwrap_or(&"?").to_string());
+                c.chapitres_en.push(ch.get(3).unwrap_or(&"").to_string());
+            }
+            "#lieu" => {
+                let cle = ch.get(1).unwrap_or(&"").to_string();
+                c.lieux_en
+                    .insert(cle.clone(), ch.get(3).unwrap_or(&"").to_string());
+                c.lieux.insert(cle, ch.get(2).unwrap_or(&"").to_string());
+            }
+            "#stat" => {
+                c.stats.insert(
+                    ch.get(1).unwrap_or(&"").to_string(),
+                    nombre(ch.get(2)).map_err(erreur)?,
+                );
+            }
+            _ => {
+                if ch.len() < 5 {
+                    return Err(erreur("5 colonnes attendues".into()));
+                }
+                // 6th column: « path|path », path = « requirement;requirement », requirement = « test/test »
+                let mut requis = vec![];
+                for chemin in ch
+                    .get(5)
+                    .unwrap_or(&"")
+                    .split('|')
+                    .filter(|s| !s.is_empty())
+                {
+                    let mut exigences = vec![];
+                    for exigence in chemin.split(';') {
+                        exigences.push(
+                            exigence
+                                .split('/')
+                                .map(lire_test)
+                                .collect::<Result<Vec<_>, _>>()
+                                .map_err(erreur)?,
+                        );
+                    }
+                    requis.push(exigences);
+                }
+                c.elements.push(Element {
+                    chapitre: nombre(ch.first()).map_err(erreur)?,
+                    lieu: ch[1].into(),
+                    libelle: ch[2].into(),
+                    note: ch[3].into(),
+                    libelle_en: ch.get(6).unwrap_or(&"").to_string(),
+                    note_en: ch.get(7).unwrap_or(&"").to_string(),
+                    zone: ch
+                        .get(8)
+                        .filter(|z| !z.is_empty())
+                        .unwrap_or(&ch[1])
+                        .to_string(),
+                    genre: ch.get(9).unwrap_or(&"coffre").to_string(),
+                    test: lire_test(ch[4]).map_err(erreur)?,
+                    requis,
+                });
+            }
+        }
+    }
+    if c.elements.is_empty() || c.chapitres.is_empty() {
+        return Err(format!("{} : catalogue vide", origine));
+    }
+    Ok(c)
+}
+
+pub struct Save {
+    pub vals: HashMap<u32, u32>,
+    pub cles: HashSet<u64>,
+}
+
+fn u32_a(d: &[u8], o: usize) -> Option<u32> {
+    Some(u32::from_le_bytes(d.get(o..o + 4)?.try_into().ok()?))
+}
+
+/// The file: header (magic, version, data start), then (hash, value) pairs grouped in sections
+/// (hash 0 = start of a section), then the list of 64-bit keys ended by 0. A file being written
+/// or in another format gives None.
+pub fn lire_save(d: &[u8]) -> Option<Save> {
+    if u32_a(d, 0)? != MAGIC {
+        return None;
+    }
+    let fin = u32_a(d, 8)? as usize;
+    if fin > d.len() {
+        return None;
+    }
+    let (mut vals, mut cles, mut section, mut debut_cles) =
+        (HashMap::new(), HashSet::new(), u32::MAX, None);
+    let mut o = 0x20;
+    while o + 8 <= fin {
+        let (h, v) = (u32_a(d, o)?, u32_a(d, o + 4)?);
+        if h == 0 {
+            section = v;
+        } else if section == SECTION_CLES && h == CLES_HASH {
+            debut_cles = Some(v as usize);
+        } else {
+            vals.insert(h, v);
+        }
+        o += 8;
+    }
+    // the key list ends with a 0: a file cut before it is still being written (None, read again later)
+    let mut p = debut_cles?;
+    loop {
+        let k = u64::from_le_bytes(d.get(p..p + 8)?.try_into().ok()?);
+        p += 8;
+        if k == 0 {
+            break;
+        }
+        cles.insert(k);
+    }
+    Some(Save { vals, cles })
+}
+
+/// A slot, whatever copy of it was read: its folder with « save-work » read as « save » (the game writes the same
+/// slot to both), so two profiles or accounts with a `slot_00` each stay apart.
+fn identite_slot(p: &Path) -> String {
+    p.parent()
+        .map(|d| {
+            d.components()
+                .map(|c| match c.as_os_str().to_str() {
+                    Some("save-work") => std::ffi::OsStr::new("save"),
+                    _ => c.as_os_str(),
+                })
+                .collect::<PathBuf>()
+        })
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned()
+}
+
+pub fn fait(e: &Element, s: &Save) -> bool {
+    verifie(&e.test, s)
+}
+
+/// Feasible now: one of the paths whose every requirement is met by the save (nothing to check: feasible).
+pub fn faisable(e: &Element, s: &Save) -> bool {
+    e.requis.is_empty()
+        || e.requis
+            .iter()
+            .any(|chemin| chemin.iter().all(|ex| ex.iter().any(|t| verifie(t, s))))
+}
+
+fn verifie(t: &Test, s: &Save) -> bool {
+    match t {
+        Test::Bool(h, d) => *s.vals.get(h).unwrap_or(d) != 0,
+        Test::Enum(h, d, f) => s.vals.get(h).unwrap_or(d) == f,
+        Test::Min(h, d, n) => s.vals.get(h).unwrap_or(d) >= n,
+        Test::Parmi(h, d, v) => v.contains(s.vals.get(h).unwrap_or(d)),
+        Test::Gs(k) => s.cles.contains(k) || s.cles.contains(&(k + 2)),
+        Test::Cle(k) => s.cles.contains(k),
+        Test::Jamais => false,
+    }
+}
+
+/// The Longshot launcher's folder (the one with launcher-settings.json): the « lanceur » setting, else
+/// LONGSHOT_LAUNCHER_HOME, else on Linux its default place, $XDG_DATA_HOME/longshot/launcher
+/// (~/.local/share/longshot/launcher).
+pub fn dossier_lanceur() -> Option<PathBuf> {
+    lire_reglage("lanceur")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("LONGSHOT_LAUNCHER_HOME").map(PathBuf::from))
+        .or_else(|| donnees_longshot().map(|d| d.join("launcher")))
+}
+
+/// Linux: the folder where Longshot and its launcher keep their data, $XDG_DATA_HOME/longshot
+/// (~/.local/share/longshot). Windows: none (%APPDATA%\Longshot and LONGSHOT_LAUNCHER_HOME instead).
+fn donnees_longshot() -> Option<PathBuf> {
+    if cfg!(windows) {
+        return None;
+    }
+    std::env::var_os("XDG_DATA_HOME")
+        .filter(|d| !d.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))
+        .map(|d| d.join("longshot"))
+}
+
+/// The folders that hold the profiles (profiles\<profile>\saves, profile.json): the launcher's own
+/// « profiles » folder, and on Linux $XDG_DATA_HOME/longshot/profiles, where the launcher and the game
+/// run on its own keep them.
+fn dossiers_profils() -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = dossier_lanceur()
+        .map(|l| l.join("profiles"))
+        .into_iter()
+        .chain(donnees_longshot().map(|d| d.join("profiles")))
+        .collect();
+    out.dedup();
+    out
+}
+
+/// The colour of the launcher's current profile (launcher-settings.json « currentProfile », « default » when it
+/// names none, then profiles\<profile>\profile.json « color »), which the launcher gives to the frame of its pages.
+pub fn couleur_profil() -> Option<[u8; 3]> {
+    let profil = dossier_lanceur()
+        .and_then(|l| fs::read_to_string(l.join("launcher-settings.json")).ok())
+        .and_then(|t| champ_json(&t, "currentProfile"))
+        .unwrap_or_else(|| "default".into());
+    let couleur = dossiers_profils().iter().find_map(|d| {
+        champ_json(
+            &fs::read_to_string(d.join(&profil).join("profile.json")).ok()?,
+            "color",
+        )
+    })?;
+    let v = u32::from_str_radix(couleur.trim_start_matches('#'), 16).ok()?;
+    Some([(v >> 16) as u8, (v >> 8) as u8, v as u8])
+}
+
+/// The slots' progress.sav files, in the save folder and in the one where the game works during a session:
+/// those of %APPDATA%\Longshot (Windows, game run without the launcher) and those of each profile
+/// (<profiles folder>\<profile>\saves, see `dossiers_profils`).
+pub fn candidats() -> Vec<PathBuf> {
+    let mut bases: Vec<PathBuf> = std::env::var_os("APPDATA")
+        .map(|a| PathBuf::from(a).join("Longshot"))
+        .into_iter()
+        .collect();
+    for dossier in dossiers_profils() {
+        for profil in fs::read_dir(dossier).into_iter().flatten().flatten() {
+            bases.push(profil.path().join("saves"));
+        }
+    }
+    let mut out = vec![];
+    for (base, sous) in bases
+        .iter()
+        .flat_map(|b| ["save", "save-work"].map(|s| (b, s)))
+    {
+        for profil in fs::read_dir(base.join(sous))
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            for slot in fs::read_dir(profil.path()).into_iter().flatten().flatten() {
+                let p = slot.path().join("progress.sav");
+                if slot.file_name().to_string_lossy().starts_with("slot_") && p.is_file() {
+                    out.push(p);
+                }
+            }
+        }
+    }
+    out
+}
+
+pub fn date(p: &Path) -> Option<(SystemTime, u64)> {
+    let m = fs::metadata(p).ok()?;
+    Some((m.modified().ok()?, m.len()))
+}
+
+/// The magic meter from its maximum (PlayerStatus.MPMax): 240 at the first Great Fairy, more with double magic.
+pub fn magie(max: u32) -> &'static str {
+    match max {
+        0 => t("pas encore", "not yet"),
+        1..=240 => t("oui", "yes"),
+        _ => t("double", "double"),
+    }
+}
+
+pub fn il_y_a(quand: SystemTime) -> String {
+    let s = SystemTime::now()
+        .duration_since(quand)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let texte = match s {
+        0..=59 => format!("{} {} s{}", t("il y a", ""), s, t("", " ago")),
+        60..=3599 => format!("{} {} min{}", t("il y a", ""), s / 60, t("", " ago")),
+        3600..=86399 => format!(
+            "{} {} h {:02}{}",
+            t("il y a", ""),
+            s / 3600,
+            s / 60 % 60,
+            t("", " ago")
+        ),
+        _ => format!(
+            "{} {} {}{}",
+            t("il y a", ""),
+            s / 86400,
+            t("j", "d"),
+            t("", " ago")
+        ),
+    };
+    texte.trim().to_string()
+}
+
+/// « Slot 1 (current game) »: the slot (slot_00 = the first one), and the folder where the game wrote it.
+pub fn nom_slot(p: &Path) -> String {
+    let dossier = p
+        .parent()
+        .and_then(|d| d.file_name())
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let slot = match dossier
+        .strip_prefix("slot_")
+        .and_then(|n| n.parse::<u32>().ok())
+    {
+        Some(n) => format!("{} {}", t("Emplacement", "Slot"), n + 1),
+        None => dossier,
+    };
+    let travail = p.components().any(|c| c.as_os_str() == "save-work");
+    format!(
+        "{} ({})",
+        slot,
+        if travail {
+            t("partie en cours", "game in progress")
+        } else {
+            t("sauvegarde", "saved game")
+        }
+    )
+}
+
+pub fn lieu_du_jeu(p: &Path, cat: &Catalogue) -> Option<String> {
+    let cap = fs::read(p.with_file_name("caption.sav")).ok()?;
+    let brut = cap.get(684..748)?;
+    let nom =
+        String::from_utf8_lossy(&brut[..brut.iter().position(|&b| b == 0).unwrap_or(brut.len())])
+            .into_owned();
+    // the location key (its name shows in the chosen language, through Catalogue::nom_lieu)
+    let _ = cat;
+    Some(nom).filter(|n| !n.is_empty())
+}
+
+pub struct Recent {
+    pub quand: SystemTime,
+    pub element: usize, // rank in the catalogue: the text follows the chosen language
+}
+
+impl Recent {
+    /// « Name (location) », in the chosen language.
+    pub fn texte(&self, cat: &Catalogue) -> String {
+        let e = &cat.elements[self.element];
+        format!("{} ({})", e.nom(), cat.nom_lieu(&e.lieu))
+    }
+}
+
+/// The slots' progress.sav files (slot_* folders) under a folder chosen by hand, down to 4 levels below:
+/// one can give a launcher profile's « saves » folder, « save », an account's folder, or the folder that holds « save » (%APPDATA%\Longshot on Windows).
+pub fn progress_dans(dossier: &Path) -> Vec<PathBuf> {
+    let mut out = vec![];
+    let mut a_voir = vec![(dossier.to_path_buf(), 0)];
+    while let Some((d, n)) = a_voir.pop() {
+        if d.file_name()
+            .is_some_and(|f| f.to_string_lossy().starts_with("slot_"))
+            && d.join("progress.sav").is_file()
+        {
+            out.push(d.join("progress.sav"));
+            continue;
+        }
+        if n < 4 {
+            a_voir.extend(
+                fs::read_dir(&d)
+                    .into_iter()
+                    .flatten()
+                    .flatten()
+                    .filter(|e| e.path().is_dir())
+                    .map(|e| (e.path(), n + 1)),
+            );
+        }
+    }
+    out
+}
+
+/// The settings file: next to the executable if one is there (a portable copy), always so on Windows; elsewhere in
+/// $XDG_CONFIG_HOME/lenses-of-truth (~/.config/lenses-of-truth), since a packaged program (/usr/bin, an AppImage)
+/// sits in a folder it cannot write to.
+fn fichier_reglages() -> Option<PathBuf> {
+    const NOM: &str = "lenses-of-truth-reglages.txt";
+    let a_cote = std::env::current_exe().ok()?.with_file_name(NOM);
+    if cfg!(windows) || a_cote.is_file() {
+        return Some(a_cote);
+    }
+    std::env::var_os("XDG_CONFIG_HOME")
+        .filter(|d| !d.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
+        .map(|d| d.join("lenses-of-truth").join(NOM))
+        .or(Some(a_cote))
+}
+
+/// A setting (« name=value » line of the settings file), if present and not empty.
+pub fn lire_reglage(nom: &str) -> Option<String> {
+    let texte = fs::read_to_string(fichier_reglages()?).ok()?;
+    let valeur = texte
+        .lines()
+        .find_map(|l| l.strip_prefix(nom)?.strip_prefix('='))?
+        .trim();
+    (!valeur.is_empty()).then(|| valeur.to_string())
+}
+
+/// Stores a setting (empty value: forget it), without touching the file's other lines.
+pub fn ecrire_reglage(nom: &str, valeur: &str) -> Result<(), String> {
+    let f = fichier_reglages().ok_or("dossier de l'exécutable introuvable")?;
+    let ancien = fs::read_to_string(&f).unwrap_or_default();
+    let mut lignes: Vec<String> = ancien
+        .lines()
+        .filter(|l| l.split_once('=').is_none_or(|(n, _)| n != nom))
+        .map(String::from)
+        .collect();
+    if !valeur.is_empty() {
+        lignes.push(format!("{}={}", nom, valeur));
+    }
+    if let Some(d) = f.parent() {
+        fs::create_dir_all(d).map_err(|e| format!("{} : {}", d.display(), e))?;
+    }
+    fs::write(&f, lignes.join("\n") + "\n").map_err(|e| format!("{} : {}", f.display(), e))
+}
+
+/// The save folder stored in the settings (« dossier=PATH » line), if any.
+pub fn lire_reglage_dossier() -> Option<PathBuf> {
+    lire_reglage("dossier").map(PathBuf::from)
+}
+
+/// Stores the save folder (None: back to finding it on its own).
+pub fn ecrire_reglage_dossier(dossier: Option<&Path>) -> Result<(), String> {
+    ecrire_reglage(
+        "dossier",
+        &dossier.map(|d| d.display().to_string()).unwrap_or_default(),
+    )
+}
+
+/// The catalogue given with --catalogue (to try a modified one), else the one built into the program.
+pub fn charger_catalogue(donne: Option<PathBuf>) -> Result<Catalogue, String> {
+    match donne {
+        Some(chemin) => {
+            let texte =
+                fs::read_to_string(&chemin).map_err(|e| format!("{} : {}", chemin.display(), e))?;
+            lire_catalogue(&texte, &chemin.display().to_string())
+        }
+        None => lire_catalogue(CATALOGUE, "catalogue.tsv"),
+    }
+}
+
+/// The save shown: its file, when it was written, what it holds and what is done (one boolean per item).
+pub struct Etat {
+    pub chemin: PathBuf,
+    pub quand: SystemTime,
+    pub save: Save,
+    pub faits: Vec<bool>,
+    pub lieu: Option<String>, // where Link is, from the caption.sav of the same slot
+}
+
+/// Follows the most recent save (or the given one): `tick` reads it again when it changes and notes what was just done.
+pub struct Suivi {
+    pub cat: Catalogue,
+    pub actuel: Option<Etat>,
+    pub recents: Vec<Recent>,
+    /// The save folder chosen in the settings (else: found on its own, `candidats`).
+    pub dossier: Option<PathBuf>,
+    fixe: Option<PathBuf>,
+    avant: HashMap<String, Vec<bool>>, // per slot: what was done at the last read
+    vu: Option<(PathBuf, SystemTime, u64)>,
+}
+
+impl Suivi {
+    pub fn new(cat: Catalogue, fixe: Option<PathBuf>) -> Self {
+        Suivi {
+            cat,
+            actuel: None,
+            recents: vec![],
+            dossier: lire_reglage_dossier(),
+            fixe,
+            avant: HashMap::new(),
+            vu: None,
+        }
+    }
+
+    /// Reads again if the most recent save changed; true if the display must change. A file the game is still
+    /// writing (unreadable) is read at the next round; the previous state stays on screen.
+    pub fn tick(&mut self) -> bool {
+        let plus_recent = match &self.fixe {
+            Some(p) => date(p).map(|d| (p.clone(), d)),
+            None => match &self.dossier {
+                Some(d) => progress_dans(d),
+                None => candidats(),
+            }
+            .into_iter()
+            .filter_map(|p| date(&p).map(|d| (p, d)))
+            .max_by_key(|(_, (t, _))| *t),
+        };
+        let Some((p, (t, taille))) = plus_recent else {
+            let avait = self.actuel.take().is_some();
+            self.vu = None;
+            return avait;
+        };
+        if self.vu.as_ref() == Some(&(p.clone(), t, taille)) {
+            return false;
+        }
+        let Some(save) = fs::read(&p).ok().as_deref().and_then(lire_save) else {
+            return false;
+        };
+        let faits: Vec<bool> = self.cat.elements.iter().map(|e| fait(e, &save)).collect();
+        let cle = identite_slot(&p);
+        if let Some(prec) = self.avant.get(&cle) {
+            for (k, (&f, &g)) in faits.iter().zip(prec).enumerate() {
+                if f && !g {
+                    self.recents.push(Recent {
+                        quand: t,
+                        element: k,
+                    });
+                }
+            }
+            self.recents.drain(..self.recents.len().saturating_sub(20));
+        }
+        self.avant.insert(cle, faits.clone());
+        self.vu = Some((p.clone(), t, taille));
+        let lieu = lieu_du_jeu(&p, &self.cat);
+        self.actuel = Some(Etat {
+            chemin: p,
+            quand: t,
+            save,
+            faits,
+            lieu,
+        });
+        true
+    }
+
+    /// A save value named by a « #stat » line of the catalogue (0 if missing).
+    pub fn stat(&self, nom: &str) -> u32 {
+        let Some(e) = &self.actuel else { return 0 };
+        self.cat
+            .stats
+            .get(nom)
+            .and_then(|h| e.save.vals.get(h))
+            .copied()
+            .unwrap_or(0)
+    }
+
+    /// The current chapter: the first one whose story is not finished.
+    pub fn en_cours(&self) -> usize {
+        let n = self.cat.chapitres.len();
+        let Some(e) = &self.actuel else { return 0 };
+        (0..n)
+            .find(|&i| {
+                self.cat
+                    .elements
+                    .iter()
+                    .zip(&e.faits)
+                    .any(|(x, &f)| x.chapitre == i && x.lieu == "Story" && !f)
+            })
+            .unwrap_or(n - 1)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The current launcher's settings.json: « uiLanguage » is read, null gives none, the game's « language » is not taken.
+    #[test]
+    fn champ_json_lit_la_langue_du_lanceur() {
+        let t = "{\n  \"language\": \"fr\",\n  \"uiLanguage\": null\n}";
+        assert_eq!(champ_json(t, "uiLanguage"), None);
+        assert_eq!(champ_json(t, "language").as_deref(), Some("fr"));
+        let t = "{\"language\":\"fr\",\"uiLanguage\" : \"en-US\"}";
+        assert_eq!(champ_json(t, "uiLanguage").as_deref(), Some("en-US"));
+        assert_eq!(champ_json(t, "absent"), None);
+    }
+
+    /// A folder chosen by hand: the progress.sav files of slot_* folders are found at any reasonable depth.
+    #[test]
+    fn progress_dans_trouve_les_emplacements() {
+        let base = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("target")
+            .join("test-progress");
+        let _ = fs::remove_dir_all(&base);
+        for d in [
+            "saves/save/compte/slot_00",
+            "saves/save-work/compte/slot_03",
+            "saves/save/compte/autre",
+        ] {
+            fs::create_dir_all(base.join(d)).unwrap();
+            fs::write(base.join(d).join("progress.sav"), b"x").unwrap();
+        }
+        let mut trouves: Vec<String> = progress_dans(&base)
+            .iter()
+            .map(|p| {
+                p.parent()
+                    .unwrap()
+                    .file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect();
+        trouves.sort();
+        assert_eq!(trouves, ["slot_00", "slot_03"]);
+        assert!(progress_dans(&base.join("absent")).is_empty());
+        fs::remove_dir_all(&base).unwrap();
+    }
+
+    /// The catalogue's requirements: one path is enough, each requirement must be met, one test of the choice per requirement.
+    #[test]
+    fn faisable_suit_les_chemins() {
+        let save = Save {
+            vals: HashMap::from([(1, 1), (2, 0)]),
+            cles: HashSet::new(),
+        };
+        let mut e = Element {
+            chapitre: 0,
+            lieu: String::new(),
+            libelle: String::new(),
+            note: String::new(),
+            libelle_en: String::new(),
+            note_en: String::new(),
+            zone: String::new(),
+            genre: String::new(),
+            test: Test::Jamais,
+            requis: vec![],
+        };
+        assert!(faisable(&e, &save));
+        e.requis = vec![vec![vec![Test::Bool(2, 0)]]];
+        assert!(!faisable(&e, &save));
+        e.requis
+            .push(vec![vec![Test::Bool(2, 0), Test::Bool(1, 0)]]);
+        assert!(faisable(&e, &save));
+    }
+
+    /// « At least N »: 50 Gold Skulltula tokens, 100 rupees to pay; a missing entry takes its default value.
+    #[test]
+    fn min_compte_un_seuil() {
+        let save = Save {
+            vals: HashMap::from([(7, 49)]),
+            cles: HashSet::new(),
+        };
+        assert!(!verifie(&lire_test("min 7 0 50").unwrap(), &save));
+        assert!(verifie(&lire_test("min 7 0 49").unwrap(), &save));
+        assert!(!verifie(&lire_test("min 8 0 1").unwrap(), &save));
+    }
+
+    /// « One of these steps »: a mask counts once its quest has reached the sale, not when it is only borrowed.
+    #[test]
+    fn parmi_suit_l_etape_d_une_quete() {
+        let vendu = lire_test("parmi 7 1 30 40 50").unwrap();
+        let a = |v| Save {
+            vals: HashMap::from([(7, v)]),
+            cles: HashSet::new(),
+        };
+        assert!(!verifie(&vendu, &a(20)), "borrowed only");
+        assert!(verifie(&vendu, &a(30)) && verifie(&vendu, &a(50)));
+        assert!(!verifie(
+            &vendu,
+            &Save {
+                vals: HashMap::new(),
+                cles: HashSet::new()
+            }
+        ));
+    }
+
+    /// A save cut before the 0 that ends its key list is still being written: not read (the last state stays shown).
+    #[test]
+    fn une_sauvegarde_coupee_n_est_pas_lue() {
+        let mut d = vec![0u8; 0x20];
+        d[0..4].copy_from_slice(&MAGIC.to_le_bytes());
+        for (h, v) in [(0, SECTION_CLES), (CLES_HASH, 0x38), (5, 1)] {
+            d.extend_from_slice(&h.to_le_bytes());
+            d.extend_from_slice(&v.to_le_bytes());
+        }
+        let fin = d.len() as u32;
+        d[8..12].copy_from_slice(&fin.to_le_bytes());
+        assert!(lire_save(&d).is_none(), "no key list at all");
+        d.extend_from_slice(&7u64.to_le_bytes());
+        assert!(lire_save(&d).is_none(), "a key, no end");
+        d.extend_from_slice(&0u64.to_le_bytes());
+        let s = lire_save(&d).expect("complete");
+        assert!(s.cles.contains(&7) && s.vals.get(&5) == Some(&1));
+    }
+
+    /// The same slot read from « save » or « save-work » is one slot; two profiles are two.
+    #[test]
+    fn un_slot_par_profil() {
+        let a = Path::new("p/profiles/default/saves/save/acc/slot_00/progress.sav");
+        let b = Path::new("p/profiles/default/saves/save-work/acc/slot_00/progress.sav");
+        let c = Path::new("p/profiles/autre/saves/save/acc/slot_00/progress.sav");
+        assert_eq!(identite_slot(a), identite_slot(b));
+        assert_ne!(identite_slot(a), identite_slot(c));
+    }
+}
