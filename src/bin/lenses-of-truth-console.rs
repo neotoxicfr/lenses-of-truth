@@ -106,11 +106,7 @@ fn afficher(
     if !recents.is_empty() {
         o += &format!("\n{}\n", t("Vient d'être fait", "Just done"));
         for r in recents.iter().rev().take(6) {
-            o += &format!(
-                "  {:<14} {}\n",
-                il_y_a(r.quand),
-                couper(&r.texte(cat), LARGEUR - 17)
-            );
+            o += &format!("  ✓ {}\n", couper(&r.texte(cat), LARGEUR - 4));
         }
     }
     o += &format!(

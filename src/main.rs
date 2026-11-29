@@ -414,7 +414,6 @@ impl eframe::App for Appli {
                                 ui.horizontal_wrapped(|ui| {
                                     ui.label(RichText::new("✓").color(theme::SAUGE));
                                     ui.label(r.texte(cat));
-                                    ui.label(RichText::new(il_y_a(r.quand)).color(theme::ATTENUE));
                                 });
                             }
                         });
