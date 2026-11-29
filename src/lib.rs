@@ -358,6 +358,124 @@ pub fn lire_save(d: &[u8]) -> Option<Save> {
     Some(Save { vals, cles })
 }
 
+/// The save `d` with the item of test `test` marked done (or not done): a value of the table set in place (Bool,
+/// Enum, Int), or a key added to or taken off the 64-bit key list at the end of the file. Checked by reading the result
+/// back. The game keeps no checksum (FORMAT.md, « Ce que dit le code »).
+pub fn marquer(d: &[u8], test: &Test, fait: bool) -> Result<Vec<u8>, String> {
+    let s = lire_save(d).ok_or(t("sauvegarde illisible", "unreadable save"))?;
+    let mut d = d.to_vec();
+    let mut poser = |h: u32, v: u32| -> Result<(), String> {
+        let fin = (u32_a(&d, 8).unwrap_or(0) as usize).min(d.len());
+        let mut section = u32::MAX;
+        for o in (0x20..fin.saturating_sub(7)).step_by(8) {
+            match u32_a(&d, o) {
+                Some(0) => section = u32_a(&d, o + 4).unwrap_or(u32::MAX),
+                Some(x) if x == h && section != SECTION_CLES => {
+                    d[o + 4..o + 8].copy_from_slice(&v.to_le_bytes());
+                    return Ok(());
+                }
+                _ => {}
+            }
+        }
+        Err(t(
+            "valeur absente de la sauvegarde",
+            "value missing from the save",
+        )
+        .into())
+    };
+    let actuelle = |h: &u32, def: &u32| *s.vals.get(h).unwrap_or(def);
+    match test {
+        Test::Bool(h, _) => poser(*h, u32::from(fait))?,
+        Test::Enum(h, def, f) => poser(*h, if fait { *f } else { *def })?,
+        Test::Min(h, def, n) => poser(*h, if fait { actuelle(h, def).max(*n) } else { *def })?,
+        Test::Parmi(h, def, v) => match v.first() {
+            Some(&premier) => poser(*h, if fait { premier } else { *def })?,
+            None => return Err(t("rien à poser", "nothing to set").into()),
+        },
+        Test::Gs(k) | Test::Cle(k) => {
+            // the key list: from the offset the last pair of the Bool64bitKey section gives, ended by a 0
+            let mut debut = None;
+            let (mut section, fin) = (u32::MAX, u32_a(&d, 8).unwrap_or(0) as usize);
+            for o in (0x20..fin.min(d.len()).saturating_sub(7)).step_by(8) {
+                match (u32_a(&d, o), u32_a(&d, o + 4)) {
+                    (Some(0), Some(n)) => section = n,
+                    (Some(CLES_HASH), Some(v)) if section == SECTION_CLES => {
+                        debut = Some(v as usize)
+                    }
+                    _ => {}
+                }
+            }
+            let debut = debut
+                .filter(|&p| p > 0 && p <= d.len())
+                .ok_or(t("liste des clés introuvable", "key list not found"))?;
+            let (mut cles, mut p) = (vec![], debut);
+            loop {
+                let k =
+                    u64::from_le_bytes(d.get(p..p + 8).ok_or("?")?.try_into().map_err(|_| "?")?);
+                p += 8;
+                if k == 0 {
+                    break;
+                }
+                cles.push(k);
+            }
+            let suite = d[p..].to_vec(); // nothing follows the list in the game's files; kept if it ever does
+            let gs = matches!(test, Test::Gs(_));
+            cles.retain(|&c| c != *k && !(gs && c == k + 2));
+            if fait {
+                cles.push(*k);
+            }
+            d.truncate(debut);
+            for c in cles.iter().chain([&0]) {
+                d.extend(c.to_le_bytes());
+            }
+            d.extend(suite);
+        }
+        Test::Jamais => {
+            return Err(t(
+                "cette ligne ne se lit pas dans la sauvegarde",
+                "this line is not read from the save",
+            )
+            .into());
+        }
+    }
+    match lire_save(&d) {
+        Some(s) if verifie(test, &s) == fait => Ok(d),
+        _ => Err(t(
+            "la modification ne se relit pas",
+            "the change does not read back",
+        )
+        .into()),
+    }
+}
+
+/// Is the game running? It would write its own state over a save changed now.
+pub fn jeu_ouvert() -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const SANS_FENETRE: u32 = 0x0800_0000; // CREATE_NO_WINDOW: no console flashes
+        std::process::Command::new("tasklist")
+            .args(["/FI", "IMAGENAME eq longshot.exe", "/NH"])
+            .creation_flags(SANS_FENETRE)
+            .output()
+            .is_ok_and(|s| {
+                String::from_utf8_lossy(&s.stdout)
+                    .to_lowercase()
+                    .contains("longshot.exe")
+            })
+    }
+    #[cfg(not(windows))]
+    {
+        fs::read_dir("/proc")
+            .into_iter()
+            .flatten()
+            .flatten()
+            .any(|p| {
+                fs::read_to_string(p.path().join("comm")).is_ok_and(|c| c.trim() == "longshot")
+            })
+    }
+}
+
 /// A slot, whatever copy of it was read: its folder with « save-work » read as « save » (the game writes the same
 /// slot to both), so two profiles or accounts with a `slot_00` each stay apart.
 fn identite_slot(p: &Path) -> String {
@@ -707,6 +825,69 @@ impl Suivi {
         }
     }
 
+    /// Marks item `k` done (or not) in the save shown, game closed: each copy of the slot (save, and save-work if
+    /// there is one) is first copied to the « lenses-of-truth-copies » folder next to the settings, then written
+    /// through a temporary file. Says where the copies went.
+    pub fn marquer(&mut self, k: usize, fait: bool) -> Result<String, String> {
+        if jeu_ouvert() {
+            return Err(t(
+                "Ferme le jeu avant de modifier la sauvegarde : il écrirait la sienne par-dessus.",
+                "Close the game before changing the save: it would write its own over it.",
+            )
+            .into());
+        }
+        let e = self.actuel.as_ref().ok_or("?")?;
+        let test = &self.cat.elements.get(k).ok_or("?")?.test;
+        let copies = fichier_reglages()
+            .ok_or("?")?
+            .with_file_name("lenses-of-truth-copies");
+        fs::create_dir_all(&copies).map_err(|x| x.to_string())?;
+        let quand = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        // the slot as shown, and its twin in the other folder (save <-> save-work)
+        let jumeau: PathBuf = e
+            .chemin
+            .components()
+            .map(|c| match c.as_os_str().to_str() {
+                Some("save") => std::ffi::OsStr::new("save-work"),
+                Some("save-work") => std::ffi::OsStr::new("save"),
+                _ => c.as_os_str(),
+            })
+            .collect();
+        for p in [e.chemin.clone(), jumeau].iter().filter(|p| p.is_file()) {
+            let avant = fs::read(p).map_err(|x| x.to_string())?;
+            let apres = marquer(&avant, test, fait)?;
+            let slot = p
+                .parent()
+                .and_then(|d| d.file_name())
+                .map_or("slot".into(), |n| n.to_string_lossy());
+            let travail = if p.components().any(|c| c.as_os_str() == "save-work") {
+                "save-work"
+            } else {
+                "save"
+            };
+            fs::write(
+                copies.join(format!("{quand}-{slot}-{travail}-progress.sav")),
+                &avant,
+            )
+            .map_err(|x| x.to_string())?;
+            let tmp = p.with_extension("sav.lenses");
+            fs::write(&tmp, &apres)
+                .and_then(|_| fs::rename(&tmp, p))
+                .map_err(|x| x.to_string())?;
+        }
+        self.vu = None; // read it again at the next round
+        Ok(format!(
+            "{} {}",
+            t(
+                "Sauvegarde modifiée ; copie d'avant dans",
+                "Save changed; the copy from before is in"
+            ),
+            copies.display()
+        ))
+    }
+
     /// Reads again if the most recent save changed; true if the display must change. A file the game is still
     /// writing (unreadable) is read at the next round; the previous state stays on screen.
     pub fn tick(&mut self) -> bool {
@@ -906,6 +1087,54 @@ mod tests {
         d.extend_from_slice(&0u64.to_le_bytes());
         let s = lire_save(&d).expect("complete");
         assert!(s.cles.contains(&7) && s.vals.get(&5) == Some(&1));
+    }
+
+    /// Ticking and unticking a flag, a quest step and a Gold Skulltula changes only that, and reads back.
+    #[test]
+    fn marquer_coche_et_decoche() {
+        // header, Bool section (one flag), Enum section (one quest), key section (the list's offset), then the list
+        let (drapeau, quete) = (0x1111_1111, 0x2222_2222);
+        let mut d = vec![0u8; 0x20];
+        d[..4].copy_from_slice(&MAGIC.to_le_bytes());
+        let table = [
+            (0, 0),
+            (drapeau, 0),
+            (0, 6),
+            (quete, 5),
+            (0, SECTION_CLES),
+            (CLES_HASH, 0),
+        ];
+        let fin = 0x20 + table.len() * 8;
+        for (h, v) in table {
+            d.extend(u32::to_le_bytes(h));
+            d.extend(u32::to_le_bytes(if h == CLES_HASH {
+                fin as u32
+            } else {
+                v
+            }));
+        }
+        d[8..12].copy_from_slice(&(fin as u32).to_le_bytes());
+        for k in [7u64, 42 + 2, 0] {
+            d.extend(k.to_le_bytes());
+        }
+        let lu = |d: &[u8]| lire_save(d).unwrap();
+        let b = Test::Bool(drapeau, 0);
+        let oui = marquer(&d, &b, true).unwrap();
+        assert!(verifie(&b, &lu(&oui)) && oui.len() == d.len());
+        assert!(!verifie(&b, &lu(&marquer(&oui, &b, false).unwrap())));
+        let q = Test::Enum(quete, 5, 9);
+        assert_eq!(lu(&marquer(&d, &q, true).unwrap()).vals[&quete], 9);
+        // a Gold Skulltula: done by its key or key + 2; untick takes both off, tick adds the key
+        let gs = Test::Gs(42);
+        assert!(verifie(&gs, &lu(&d)));
+        let non = marquer(&d, &gs, false).unwrap();
+        assert_eq!(lu(&non).cles, HashSet::from([7]));
+        assert_eq!(
+            lu(&marquer(&non, &gs, true).unwrap()).cles,
+            HashSet::from([7, 42])
+        );
+        assert!(marquer(&d, &Test::Bool(0x3333_3333, 0), true).is_err());
+        assert!(marquer(&d, &Test::Jamais, true).is_err());
     }
 
     /// The same slot read from « save » or « save-work » is one slot; two profiles are two.
