@@ -903,8 +903,8 @@ pub fn lieu_du_jeu(p: &Path, cat: &Catalogue) -> Option<String> {
     Some(nom).filter(|n| !n.is_empty())
 }
 
+/// An item just done. No time: the save's date is when the game saved, not when the item was done.
 pub struct Recent {
-    pub quand: SystemTime,
     pub element: usize, // rank in the catalogue: the text follows the chosen language
 }
 
@@ -1183,10 +1183,7 @@ impl Suivi {
         if let Some(prec) = self.avant.get(&cle) {
             for (k, (&f, &g)) in faits.iter().zip(prec).enumerate() {
                 if f && !g {
-                    self.recents.push(Recent {
-                        quand: t,
-                        element: k,
-                    });
+                    self.recents.push(Recent { element: k });
                 }
             }
             self.recents.drain(..self.recents.len().saturating_sub(20));
