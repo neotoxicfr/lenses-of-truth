@@ -583,6 +583,28 @@ pub fn completer(d: &[u8], e: &Element) -> Result<Vec<u8>, String> {
     }
 }
 
+/// Writes `d` as a new file `NOM-progress.sav` in `dossier`, never over an existing one (`NOM-2-progress.sav`… then).
+fn copie_neuve(dossier: &Path, nom: &str, d: &[u8]) -> Result<PathBuf, String> {
+    use std::io::Write;
+    for n in 1..100 {
+        let p = dossier.join(if n == 1 {
+            format!("{nom}-progress.sav")
+        } else {
+            format!("{nom}-{n}-progress.sav")
+        });
+        match fs::OpenOptions::new().write(true).create_new(true).open(&p) {
+            Ok(mut f) => return f.write_all(d).map(|_| p).map_err(|x| x.to_string()),
+            Err(x) if x.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(x) => return Err(x.to_string()),
+        }
+    }
+    Err(t(
+        "trop de copies du même nom",
+        "too many copies of the same name",
+    )
+    .into())
+}
+
 /// Is the game running? It would write its own state over a save changed now.
 pub fn jeu_ouvert() -> bool {
     #[cfg(windows)]
@@ -963,10 +985,12 @@ impl Suivi {
     }
 
     /// Ticks item `k` in the save shown, game closed, giving what the game gives (`completer`); there is no going
-    /// back. The slot shown and its twin in the other folder (save, save-work) get the same result, each first copied
-    /// to the « lenses-of-truth-copies » folder next to the settings, then written through a temporary file. Says where
-    /// the copies went.
-    pub fn cocher(&mut self, k: usize) -> Result<String, String> {
+    /// back. `montre` is the save shown when the line was clicked: if another one is shown now, nothing is done. The
+    /// slot and its twin in the other folder (save, save-work) get the same result: both are read and copied to the
+    /// « lenses-of-truth-copies » folder next to the settings (a copy never replaces another) before either is replaced,
+    /// each through a temporary file. A failure after the first replacement says which file changed. Says where the
+    /// copies went.
+    pub fn cocher(&mut self, k: usize, montre: &Path) -> Result<String, String> {
         if jeu_ouvert() {
             return Err(t(
                 "Ferme le jeu avant de modifier la sauvegarde : il écrirait la sienne par-dessus.",
@@ -975,6 +999,13 @@ impl Suivi {
             .into());
         }
         let e = self.actuel.as_ref().ok_or("?")?;
+        if e.chemin != montre {
+            return Err(t(
+                "la sauvegarde affichée a changé depuis le clic",
+                "the save shown changed since the click",
+            )
+            .into());
+        }
         let element = self.cat.elements.get(k).ok_or("?")?;
         let apres = completer(&fs::read(&e.chemin).map_err(|x| x.to_string())?, element)?;
         let copies = fichier_reglages()
@@ -983,8 +1014,8 @@ impl Suivi {
         fs::create_dir_all(&copies).map_err(|x| x.to_string())?;
         let quand = SystemTime::now()
             .duration_since(SystemTime::UNIX_EPOCH)
-            .map_or(0, |d| d.as_secs());
-        // the slot as shown, and its twin in the other folder (save <-> save-work)
+            .map_or(0, |d| d.as_millis());
+        // the slot as shown, and its twin in the other folder (save <-> save-work), each once
         let jumeau: PathBuf = e
             .chemin
             .components()
@@ -994,7 +1025,12 @@ impl Suivi {
                 _ => c.as_os_str(),
             })
             .collect();
-        for p in [e.chemin.clone(), jumeau].iter().filter(|p| p.is_file()) {
+        let mut cibles = vec![e.chemin.clone()];
+        if jumeau != e.chemin && jumeau.is_file() {
+            cibles.push(jumeau);
+        }
+        // 1. every file read and copied before any is replaced
+        for p in &cibles {
             let avant = fs::read(p).map_err(|x| x.to_string())?;
             let slot = p
                 .parent()
@@ -1005,17 +1041,29 @@ impl Suivi {
             } else {
                 "save"
             };
-            fs::write(
-                copies.join(format!("{quand}-{slot}-{travail}-progress.sav")),
-                &avant,
-            )
-            .map_err(|x| x.to_string())?;
-            let tmp = p.with_extension("sav.lenses");
-            fs::write(&tmp, &apres)
-                .and_then(|_| fs::rename(&tmp, p))
-                .map_err(|x| x.to_string())?;
+            copie_neuve(&copies, &format!("{quand}-{slot}-{travail}"), &avant)?;
         }
-        self.vu = None; // read it again at the next round
+        // 2. then each replaced; the cached reading is dropped as soon as one file changed
+        let mut changes: Vec<String> = vec![];
+        for p in &cibles {
+            let tmp = p.with_extension("sav.lenses");
+            if let Err(x) = fs::write(&tmp, &apres).and_then(|_| fs::rename(&tmp, p)) {
+                let _ = fs::remove_file(&tmp);
+                if changes.is_empty() {
+                    return Err(x.to_string());
+                }
+                self.vu = None;
+                return Err(format!(
+                    "{} {} ; {} {} : {x}",
+                    t("modifiée :", "changed:"),
+                    changes.join(", "),
+                    t("pas modifiée :", "not changed:"),
+                    p.display()
+                ));
+            }
+            self.vu = None;
+            changes.push(p.display().to_string());
+        }
         Ok(format!(
             "{} {}",
             t(
@@ -1239,6 +1287,22 @@ mod tests {
         d.extend_from_slice(&0u64.to_le_bytes());
         let s = lire_save(&d).expect("complete");
         assert!(s.cles.contains(&7) && s.vals.get(&5) == Some(&1));
+    }
+
+    /// Two copies under the same name in the same instant: the second gets its own file, the first is kept.
+    #[test]
+    fn une_copie_n_en_remplace_jamais_une_autre() {
+        let dossier = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("target")
+            .join("essai-copies");
+        let _ = fs::remove_dir_all(&dossier);
+        fs::create_dir_all(&dossier).unwrap();
+        let a = copie_neuve(&dossier, "1-slot_00-save", b"avant").unwrap();
+        let b = copie_neuve(&dossier, "1-slot_00-save", b"apres").unwrap();
+        assert_ne!(a, b);
+        assert_eq!(fs::read(&a).unwrap(), b"avant");
+        assert_eq!(fs::read(&b).unwrap(), b"apres");
+        let _ = fs::remove_dir_all(&dossier);
     }
 
     /// A save whose quest `q` is at step `v` (test helper).

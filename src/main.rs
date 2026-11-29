@@ -35,8 +35,8 @@ struct Appli {
     dernier_lieu: Option<String>,
     maj: Arc<Mutex<EtatMaj>>, // a newer release found on GitHub at start (« maj » setting), and its download
     edition: bool, // a click on an item's mark changes the save (« edition » setting, off by default)
-    a_cocher: Option<usize>, // item clicked in edit mode (catalogue index), ticked in the save at the next frame
-    info: String,            // what the last change did, or why it was refused
+    a_cocher: Option<(usize, PathBuf)>, // item clicked in edit mode (catalogue index, save shown then), ticked at the next frame
+    info: String,                       // what the last change did, or why it was refused
 }
 
 /// Where the update stands: nothing (up to date, check off or failed quietly), a newer release, downloading, or an
@@ -142,9 +142,9 @@ impl eframe::App for Appli {
             *relu = Some(Instant::now());
         }
         // an item clicked in edit mode: change the save, then it is read again
-        if let Some(k) = a_cocher.take() {
+        if let Some((k, montre)) = a_cocher.take() {
             *info = s
-                .cocher(k)
+                .cocher(k, &montre)
                 .unwrap_or_else(|e| format!("{} {}", t("Non modifiée :", "Not changed:"), e));
             *relu = None;
         }
@@ -635,7 +635,7 @@ impl eframe::App for Appli {
                                         // what the game gives (there is no going back)
                                         let b = ui.add_sized([16.0, 20.0], egui::Button::new(marque).frame(false));
                                         if b.on_hover_text(t("Cocher dans la sauvegarde : elle reçoit ce que le jeu donne", "Tick in the save: it gets what the game gives")).clicked() {
-                                            *a_cocher = cat.elements.iter().position(|y| std::ptr::eq(y, *x));
+                                            *a_cocher = cat.elements.iter().position(|y| std::ptr::eq(y, *x)).map(|k| (k, e.chemin.clone()));
                                         }
                                     } else {
                                         ui.add_sized([16.0, 20.0], egui::Label::new(marque));
