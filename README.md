@@ -11,7 +11,7 @@ and what you can do right now.**
 [![CI](https://github.com/neotoxicfr/lenses-of-truth/actions/workflows/ci.yml/badge.svg)](https://github.com/neotoxicfr/lenses-of-truth/actions/workflows/ci.yml)
 ![Windows](https://img.shields.io/badge/Windows-10%20%7C%2011-0078d4?logo=windows&logoColor=white)
 ![Linux](https://img.shields.io/badge/Linux-Wayland%20%7C%20X11-fcc624?logo=linux&logoColor=black)
-![Read only](https://img.shields.io/badge/saves-read%20only-7f9d53)
+![Read only by default](https://img.shields.io/badge/saves-read%20only%20by%20default-7f9d53)
 [![License](https://img.shields.io/badge/license-MIT-56643a)](LICENSE)
 
 <img src="docs/screenshot.png" width="860" alt="The Lenses of Truth window: progress bars at the top, chapters on the left, the items left in the current chapter on the right">
@@ -38,7 +38,7 @@ for it.
 | ✨ **Just done** | What you picked up since the window opened, always in view, plus your hearts, magic, tokens, rupees and current location. |
 | 🌐 **English or French** | Auto follows the Longshot launcher's language, else the system's; or pick one in the settings. Names are the game's own. |
 | 🎨 **Longshot's look** | The launcher's colours, fonts and colour stripe, framed in your profile colour. |
-| 🔒 **Read only by default** | It never touches a save unless you turn on *Change the save* in the settings. It writes only its own settings file (and, run as an AppImage, its menu entry and icon). |
+| 🔒 **Read only by default** | It never touches a save unless you turn on *Change the save* in the settings. Otherwise it writes only its own settings file (and, run as an AppImage, its menu entry and icon); with it on, a ticked line also writes the save, through a temporary `.sav.lenses` file, after a copy in the `lenses-of-truth-copies` folder. |
 
 ## Download
 

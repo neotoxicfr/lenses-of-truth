@@ -1,8 +1,9 @@
 //! Lenses of Truth: watches the saves of the Zelda: Ocarina of Time remake (game run by Longshot) and shows live the progress of the most recent one.
 //!
-//! Read only: the tool reads the `progress.sav` files (`save` and `save-work` folders of %APPDATA%\Longshot on Windows,
-//! of the launcher's profiles, of ~/.local/share/longshot/profiles on Linux, or of the folder chosen in the settings)
-//! and writes nothing but its own settings file.
+//! Read only by default: the tool reads the `progress.sav` files (`save` and `save-work` folders of %APPDATA%\Longshot
+//! on Windows, of the launcher's profiles, of ~/.local/share/longshot/profiles on Linux, or of the folder chosen in the
+//! settings) and writes nothing but its own settings file; with the edit setting on, a line ticked writes the save too
+//! (`completer`, `Suivi::cocher`), game closed, after a copy.
 //! What to do, and the save entry that tells whether it is done, comes from `catalogue.tsv`, written by the extraction tool
 //! (outside this repository) from the game: names, facts and the ids that tell where to look in the save.
 //!
@@ -358,8 +359,9 @@ pub fn lire_save(d: &[u8]) -> Option<Save> {
         }
         o += 8;
     }
-    // the key list ends with a 0: a file cut before it is still being written (None, read again later)
-    let mut p = debut_cles?;
+    // the key list follows the table (a damaged file pointing inside it is not read) and ends with a 0: a file cut
+    // before it is still being written (None, read again later)
+    let mut p = debut_cles.filter(|&p| p >= fin)?;
     loop {
         let k = u64::from_le_bytes(d.get(p..p + 8)?.try_into().ok()?);
         p += 8;
@@ -418,8 +420,10 @@ pub fn completer(d: &[u8], e: &Element) -> Result<Vec<u8>, String> {
             _ => {}
         }
     }
+    // the list follows the table (a damaged file pointing inside it is refused) and ends the file: data after it would
+    // move with each key added, its offsets left wrong
     let debut = debut
-        .filter(|&p| p > 0 && p <= d.len())
+        .filter(|&p| p >= fin && p > 0 && p <= d.len())
         .ok_or_else(illisible)?;
     let (mut cles, mut p) = (vec![], debut);
     loop {
@@ -434,6 +438,9 @@ pub fn completer(d: &[u8], e: &Element) -> Result<Vec<u8>, String> {
             break;
         }
         cles.push(k);
+    }
+    if p != d.len() {
+        return Err(illisible());
     }
     let mut out = d[..debut].to_vec();
     let lire = |out: &[u8], h: u32| place.get(&h).and_then(|&o| u32_a(out, o)).unwrap_or(0);
@@ -572,7 +579,6 @@ pub fn completer(d: &[u8], e: &Element) -> Result<Vec<u8>, String> {
     for c in cles.iter().chain([&0]) {
         out.extend(c.to_le_bytes());
     }
-    out.extend(&d[p..]); // nothing follows the list in the game's files; kept if it ever does
     match lire_save(&out) {
         Some(s) if verifie(&e.test, &s) => Ok(out),
         _ => Err(t(
@@ -605,7 +611,8 @@ fn copie_neuve(dossier: &Path, nom: &str, d: &[u8]) -> Result<PathBuf, String> {
     .into())
 }
 
-/// Is the game running? It would write its own state over a save changed now.
+/// Is the game running? It would write its own state over a save changed now. When it cannot be told, it is taken as
+/// running: a refused edit is better than one the game writes over.
 pub fn jeu_ouvert() -> bool {
     #[cfg(windows)]
     {
@@ -615,21 +622,27 @@ pub fn jeu_ouvert() -> bool {
             .args(["/FI", "IMAGENAME eq longshot.exe", "/NH"])
             .creation_flags(SANS_FENETRE)
             .output()
-            .is_ok_and(|s| {
-                String::from_utf8_lossy(&s.stdout)
-                    .to_lowercase()
-                    .contains("longshot.exe")
+            .map_or(true, |s| {
+                !s.status.success()
+                    || String::from_utf8_lossy(&s.stdout)
+                        .to_lowercase()
+                        .contains("longshot.exe")
             })
     }
     #[cfg(not(windows))]
     {
-        fs::read_dir("/proc")
-            .into_iter()
-            .flatten()
-            .flatten()
-            .any(|p| {
-                fs::read_to_string(p.path().join("comm")).is_ok_and(|c| c.trim() == "longshot")
+        // the game is « Longshot.x86_64 », or « Longshot.exe » under Proton: the name before its first dot, any case
+        let Ok(procs) = fs::read_dir("/proc") else {
+            return true;
+        };
+        procs.flatten().any(|p| {
+            fs::read_to_string(p.path().join("comm")).is_ok_and(|c| {
+                c.trim()
+                    .split('.')
+                    .next()
+                    .is_some_and(|n| n.eq_ignore_ascii_case("longshot"))
             })
+        })
     }
 }
 

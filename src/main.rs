@@ -1,4 +1,4 @@
-//! Lenses of Truth: a window that shows live the progress of the most recent Longshot save (read only).
+//! Lenses of Truth: a window that shows live the progress of the most recent Longshot save (read only unless the edit setting is on).
 //! Usage: `lenses-of-truth [--save PATH/progress.sav] [--catalogue PATH] [--par-zone] [--reglages]`; the same as text: `lenses-of-truth-console`.
 #![windows_subsystem = "windows"]
 
