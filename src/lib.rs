@@ -725,6 +725,20 @@ pub struct Suivi {
     fixe: Option<PathBuf>,
     avant: HashMap<String, Vec<bool>>, // per slot: what was done at the last read
     vu: Option<(PathBuf, SystemTime, u64)>,
+    dates: HashMap<PathBuf, u64>, // per slot: the caption's last date read, while the game rewrites it
+}
+
+/// `date_vignette`, but a caption.sav the game is rewriting (there, unreadable) keeps the date last read for it: the
+/// slot does not drop below the others for one round. Only a missing caption.sav has no date.
+fn date_retenue(dates: &mut HashMap<PathBuf, u64>, p: &Path) -> Option<u64> {
+    match date_vignette(p) {
+        Some(d) => {
+            dates.insert(p.to_path_buf(), d);
+            Some(d)
+        }
+        None if p.with_file_name("caption.sav").is_file() => dates.get(p).copied(),
+        None => None,
+    }
 }
 
 impl Suivi {
@@ -737,6 +751,7 @@ impl Suivi {
             fixe,
             avant: HashMap::new(),
             vu: None,
+            dates: HashMap::new(),
         }
     }
 
@@ -753,7 +768,7 @@ impl Suivi {
             .filter_map(|p| date(&p).map(|d| (p, d)))
             // the date the game wrote first (see `date_vignette`), then the file's: the save-work copy of a slot
             // wins over its save
-            .max_by_key(|(p, (t, _))| (date_vignette(p), *t)),
+            .max_by_key(|(p, (t, _))| (date_retenue(&mut self.dates, p), *t)),
         };
         let Some((p, (t, taille))) = plus_recent else {
             let avait = self.actuel.take().is_some();
@@ -984,5 +999,15 @@ mod tests {
         let lendemain = ecrire("slot_01", [2026, 11, 29, 0, 0, 1]);
         assert!(soir.is_some() && soir > avant && lendemain > soir);
         assert_eq!(date_vignette(&base.join("absent/progress.sav")), None);
+        // a caption.sav being rewritten (unreadable for a moment) keeps the date last read; a missing one has none
+        let mut dates = HashMap::new();
+        let p = base.join("slot_00/progress.sav");
+        assert_eq!(date_retenue(&mut dates, &p), soir);
+        fs::write(base.join("slot_00/caption.sav"), b"").unwrap();
+        assert_eq!(date_retenue(&mut dates, &p), soir);
+        assert_eq!(
+            date_retenue(&mut dates, &base.join("absent/progress.sav")),
+            None
+        );
     }
 }
