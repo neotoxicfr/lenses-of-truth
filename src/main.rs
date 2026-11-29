@@ -594,7 +594,10 @@ impl eframe::App for Appli {
                         egui::CollapsingHeader::new(RichText::new(titre).font(theme::fort(17.0))).id_salt((chap, lieu, premier.genre.as_str())).default_open(true).show(ui, |ui| {
                             // an item: the label, then how to get it on its own line (readable at a glance next to the game)
                             // to do and feasible: mustard dot; not feasible yet: greyed, with the reason on hover
-                            for (x, f) in &liste[k..fin] {
+                            // one card per item, every other one on a lighter ground (like the rows of a spreadsheet)
+                            let espace = ui.spacing().item_spacing.y;
+                            ui.spacing_mut().item_spacing.y = 0.0;
+                            for (i, (x, f)) in liste[k..fin].iter().enumerate() {
                                 let possible = *f || faisable(x, &e.save);
                                 let (puce, couleur) = if *f {
                                     ("✓", theme::SAUGE)
@@ -603,7 +606,11 @@ impl eframe::App for Appli {
                                 } else {
                                     ("○", theme::FILET)
                                 };
-                                let r = ui.horizontal(|ui| {
+                                let carte = egui::Frame::new().fill(if i % 2 == 1 { theme::RELIEF } else { theme::FOND }).corner_radius(6).inner_margin(egui::Margin::symmetric(8, 6));
+                                let r = carte.show(ui, |ui| {
+                                    ui.set_width(ui.available_width());
+                                    ui.spacing_mut().item_spacing.y = espace;
+                                    ui.horizontal(|ui| {
                                     ui.add_sized([16.0, 20.0], egui::Label::new(RichText::new(puce).size(12.0).color(couleur)));
                                     ui.vertical(|ui| {
                                         ui.label(RichText::new(x.nom()).font(theme::fort(15.0)).color(if *f {
@@ -628,11 +635,11 @@ impl eframe::App for Appli {
                                             ui.label(RichText::new(detail).size(14.0).color(theme::ATTENUE));
                                         }
                                     });
+                                    });
                                 });
                                 if !possible {
                                     r.response.on_hover_text(t("Pas encore faisable : il te manque un objet, un chant ou l'âge adulte demandé.", "Not feasible yet: you lack an item, a song or the adult age it needs."));
                                 }
-                                ui.add_space(4.0);
                             }
                         });
                         k = fin;
