@@ -9,5 +9,8 @@ fn main() {
         .join("icone.res");
     if windows_msvc && res.is_file() {
         println!("cargo:rustc-link-arg-bins={}", res.display());
+    } else if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        // the GNU toolchain's linker does not take a .res file: the programs would have no icon
+        println!("cargo:warning=no icon in the .exe: build with the MSVC toolchain (x86_64-pc-windows-msvc)");
     }
 }
