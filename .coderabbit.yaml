@@ -4,7 +4,7 @@ language: en-US
 reviews:
   profile: chill
   request_changes_workflow: false
-  commit_status: true # auto-merge into dev waits for a real review (.github/workflows/revue.yml)
+  commit_status: true # its check feeds the « review » status that dev requires (.github/workflows/revue.yml)
   high_level_summary: true
   poem: false
   auto_review:

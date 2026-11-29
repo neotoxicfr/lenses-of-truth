@@ -1,7 +1,8 @@
 # Contributing
 
 Thanks for helping. Changes go through a branch and a pull request into `dev`; GitHub Actions and CodeRabbit check it,
-and it is merged once both have. `dev` goes into `main` for a release.
+and it is merged once both have. CodeRabbit does not review this repository on its own yet: ask it with a comment
+`@coderabbitai full review`. `dev` goes into `main` for a release.
 
 ## Before opening a pull request
 
