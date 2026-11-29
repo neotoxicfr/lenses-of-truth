@@ -1236,6 +1236,12 @@ impl Suivi {
             return false;
         }
         let Some(save) = fs::read(&p).ok().as_deref().and_then(lire_save) else {
+            // another file that cannot be read yet: what was read from the previous one goes, it is not this save
+            if self.actuel.as_ref().is_some_and(|e| e.chemin != p) {
+                self.actuel = None;
+                self.vu = None;
+                return true;
+            }
             return false;
         };
         let faits: Vec<bool> = self.cat.elements.iter().map(|e| fait(e, &save)).collect();
@@ -1573,6 +1579,27 @@ mod tests {
         d[8..12].copy_from_slice(&fin.to_le_bytes());
         fs::write(dossier.join("caption.sav"), d).unwrap();
         date_vignette(&dossier.join("progress.sav"))
+    }
+
+    /// Every Piece of Heart line gives exactly one Piece of Heart when ticked, minigame rewards included (Fishing Pond
+    /// and the Lab Diving Test are given by the minigame's code, not by a scene).
+    #[test]
+    fn chaque_fragment_de_coeur_en_donne_un() {
+        let c = charger_catalogue(None).unwrap();
+        let fragments: Vec<&Element> = c
+            .elements
+            .iter()
+            .filter(|e| e.libelle_en.starts_with("Piece of Heart"))
+            .collect();
+        assert!(fragments.len() >= 36);
+        for e in fragments {
+            let n = e
+                .effets
+                .split(';')
+                .filter(|o| o.trim().starts_with("piece "))
+                .count();
+            assert_eq!(n, 1, "{}: {}", e.libelle_en, e.effets);
+        }
     }
 
     /// The slot list has each slot once (its save and save-work copies together), the most recent first; a chosen
