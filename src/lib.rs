@@ -150,7 +150,7 @@ pub fn t<'a>(fr: &'a str, en: &'a str) -> &'a str {
 }
 
 /// Applies the « langue » setting: « fr », « en », or « auto » (missing): the Longshot launcher's language
-/// (launcher-settings.json « language »), else the system's (Windows, or LANG elsewhere). Returns the setting as stored.
+/// (see `langue_auto_francaise`), else the system's (Windows, or LANG elsewhere). Returns the setting as stored.
 pub fn appliquer_langue() -> String {
     let reglage = lire_reglage("langue").unwrap_or_else(|| "auto".into());
     let en = match reglage.as_str() {
@@ -163,18 +163,28 @@ pub fn appliquer_langue() -> String {
 }
 
 /// « Auto »: does the Longshot launcher speak French, or failing that the system (Windows, or LANG elsewhere)?
+/// The current launcher keeps its language in settings.json « uiLanguage » (null: the system's; its « language »
+/// is the game's); the previous one in launcher-settings.json « language », which it leaves behind.
 fn langue_auto_francaise() -> bool {
-    let lanceur = dossier_lanceur()
-        .and_then(|d| fs::read_to_string(d.join("launcher-settings.json")).ok())
-        .and_then(|t| {
-            let apres = &t[t.find("\"language\"")? + 10..];
-            let debut = apres.find('"')? + 1;
-            Some(apres[debut..debut + apres[debut..].find('"')?].to_string())
+    let lanceur =
+        dossier_lanceur().and_then(|d| match fs::read_to_string(d.join("settings.json")) {
+            Ok(t) => champ_json(&t, "uiLanguage"),
+            Err(_) => champ_json(
+                &fs::read_to_string(d.join("launcher-settings.json")).ok()?,
+                "language",
+            ),
         });
-    match lanceur {
-        Some(l) => l.starts_with("fr"),
-        None => francais_systeme(),
-    }
+    lanceur.map_or_else(francais_systeme, |l| l.starts_with("fr"))
+}
+
+/// The string value of a JSON text's « key » field (None when missing or not a string, null for instance).
+fn champ_json(texte: &str, cle: &str) -> Option<String> {
+    let apres = texte[texte.find(&format!("\"{cle}\""))? + cle.len() + 2..]
+        .trim_start()
+        .strip_prefix(':')?
+        .trim_start()
+        .strip_prefix('"')?;
+    Some(apres[..apres.find('"')?].to_string())
 }
 
 #[cfg(windows)]
@@ -428,17 +438,12 @@ fn dossiers_profils() -> Vec<PathBuf> {
 /// The colour of the launcher's current profile (launcher-settings.json « currentProfile », « default » when it
 /// names none, then profiles\<profile>\profile.json « color »), which the launcher gives to the frame of its pages.
 pub fn couleur_profil() -> Option<[u8; 3]> {
-    let champ = |texte: &str, cle: &str| -> Option<String> {
-        let apres = &texte[texte.find(&format!("\"{}\"", cle))? + cle.len() + 2..];
-        let debut = apres.find('"')? + 1;
-        Some(apres[debut..debut + apres[debut..].find('"')?].to_string())
-    };
     let profil = dossier_lanceur()
         .and_then(|l| fs::read_to_string(l.join("launcher-settings.json")).ok())
-        .and_then(|t| champ(&t, "currentProfile"))
+        .and_then(|t| champ_json(&t, "currentProfile"))
         .unwrap_or_else(|| "default".into());
     let couleur = dossiers_profils().iter().find_map(|d| {
-        champ(
+        champ_json(
             &fs::read_to_string(d.join(&profil).join("profile.json")).ok()?,
             "color",
         )
@@ -782,6 +787,17 @@ impl Suivi {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The current launcher's settings.json: « uiLanguage » is read, null gives none, the game's « language » is not taken.
+    #[test]
+    fn champ_json_lit_la_langue_du_lanceur() {
+        let t = "{\n  \"language\": \"fr\",\n  \"uiLanguage\": null\n}";
+        assert_eq!(champ_json(t, "uiLanguage"), None);
+        assert_eq!(champ_json(t, "language").as_deref(), Some("fr"));
+        let t = "{\"language\":\"fr\",\"uiLanguage\" : \"en-US\"}";
+        assert_eq!(champ_json(t, "uiLanguage").as_deref(), Some("en-US"));
+        assert_eq!(champ_json(t, "absent"), None);
+    }
 
     /// A folder chosen by hand: the progress.sav files of slot_* folders are found at any reasonable depth.
     #[test]
