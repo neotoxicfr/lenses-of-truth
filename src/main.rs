@@ -1,4 +1,4 @@
-//! Lenses of Truth: a window that shows live the progress of the most recent Longshot save (read only).
+//! Lenses of Truth: a window that shows live the progress of the most recent Longshot save (read only unless the edit setting is on).
 //! Usage: `lenses-of-truth [--save PATH/progress.sav] [--catalogue PATH] [--par-zone] [--reglages]`; the same as text: `lenses-of-truth-console`.
 #![windows_subsystem = "windows"]
 
@@ -34,6 +34,9 @@ struct Appli {
     autofocus: bool, // sorted by area: go back to the area you are in as soon as you change it (« autofocus » setting)
     dernier_lieu: Option<String>,
     maj: Arc<Mutex<EtatMaj>>, // a newer release found on GitHub at start (« maj » setting), and its download
+    edition: bool, // a click on an item's mark changes the save (« edition » setting, off by default)
+    a_cocher: Option<(usize, PathBuf)>, // item clicked in edit mode (catalogue index, save shown then), ticked at the next frame
+    info: String,                       // what the last change did, or why it was refused
 }
 
 /// Where the update stands: nothing (up to date, check off or failed quietly), a newer release, downloading, or an
@@ -106,6 +109,9 @@ impl eframe::App for Appli {
             autofocus,
             dernier_lieu,
             maj,
+            edition,
+            a_cocher,
+            info,
         } = self;
         retenir_place(ui.ctx(), fenetre, fenetre_bouge);
         let Some(s) = suivi else {
@@ -135,11 +141,19 @@ impl eframe::App for Appli {
             s.tick();
             *relu = Some(Instant::now());
         }
+        // an item clicked in edit mode: change the save, then it is read again
+        if let Some((k, montre)) = a_cocher.take() {
+            *info = s
+                .cocher(k, &montre)
+                .unwrap_or_else(|e| format!("{} {}", t("Non modifiée :", "Not changed:"), e));
+            *relu = None;
+        }
         let s: &Suivi = s;
         fenetre_reglages(
             ui.ctx(),
             reglages,
             autofocus,
+            edition,
             a_appliquer,
             message,
             s.dossier.as_deref(),
@@ -543,6 +557,10 @@ impl eframe::App for Appli {
                         ui.checkbox(tout, t("Montrer aussi ce qui est fait", "Also show what is done"));
                     }
                 });
+                if *edition && !info.is_empty() {
+                    ui.add_space(4.0);
+                    ui.label(RichText::new(info.as_str()).color(theme::MOUTARDE));
+                }
                 ui.add_space(6.0);
                 ui.separator();
                 let cherche = filtre.to_lowercase();
@@ -611,7 +629,17 @@ impl eframe::App for Appli {
                                     ui.set_width(ui.available_width());
                                     ui.spacing_mut().item_spacing.y = espace;
                                     ui.horizontal(|ui| {
-                                    ui.add_sized([16.0, 20.0], egui::Label::new(RichText::new(puce).size(12.0).color(couleur)));
+                                    let marque = RichText::new(puce).size(12.0).color(couleur);
+                                    if *edition && !*f && possible && !x.effets.is_empty() {
+                                        // edit mode: the mark of a line not done but feasible ticks it in the save, giving
+                                        // what the game gives (there is no going back)
+                                        let b = ui.add_sized([16.0, 20.0], egui::Button::new(marque).frame(false));
+                                        if b.on_hover_text(t("Cocher dans la sauvegarde : elle reçoit ce que le jeu donne", "Tick in the save: it gets what the game gives")).clicked() {
+                                            *a_cocher = cat.elements.iter().position(|y| std::ptr::eq(y, *x)).map(|k| (k, e.chemin.clone()));
+                                        }
+                                    } else {
+                                        ui.add_sized([16.0, 20.0], egui::Label::new(marque));
+                                    }
                                     ui.vertical(|ui| {
                                         ui.label(RichText::new(x.nom()).font(theme::fort(15.0)).color(if *f {
                                             theme::SAUGE
@@ -793,6 +821,7 @@ fn fenetre_reglages(
     ctx: &egui::Context,
     saisie: &mut Option<String>,
     autofocus: &mut bool,
+    edition: &mut bool,
     a_appliquer: &mut Option<Option<PathBuf>>,
     message: &str,
     actuel: Option<&std::path::Path>,
@@ -822,6 +851,17 @@ fn fenetre_reglages(
             .changed()
         {
             let _ = ecrire_reglage("autofocus", if *autofocus { "1" } else { "" });
+        }
+        ui.add_space(18.0);
+        // edit mode: off by default, the window stays read only
+        ui.label(RichText::new(t("MODIFIER LA SAUVEGARDE", "CHANGE THE SAVE")).font(theme::titre(12.0)).extra_letter_spacing(1.0).color(theme::ATTENUE));
+        ui.add_space(4.0);
+        if ui
+            .checkbox(edition, t("Un clic sur la marque d'une ligne faisable la coche dans la sauvegarde", "A click on a feasible line's mark ticks it in the save"))
+            .on_hover_text(t("Seulement jeu fermé. Cocher une ligne fait ce que le jeu ferait : la récompense ou le contenu donné, et ce qui en dépend avance. Pas de retour arrière. Une copie de la sauvegarde d'avant est gardée à chaque fois, dans le dossier lenses-of-truth-copies à côté des réglages.", "Only with the game closed. Ticking a line does what the game would: the reward or content is given, and what depends on it moves on. There is no going back. A copy of the save from before is kept each time, in the lenses-of-truth-copies folder next to the settings."))
+            .changed()
+        {
+            let _ = ecrire_reglage("edition", if *edition { "1" } else { "" });
         }
         ui.add_space(18.0);
         // updates: one look at GitHub at start (on unless the « maj=non » setting turns it off)
@@ -1067,6 +1107,9 @@ fn main() -> eframe::Result {
         autofocus: lire_reglage("autofocus").is_some_and(|v| v == "1"),
         dernier_lieu: None,
         maj: Arc::new(Mutex::new(EtatMaj::Rien)),
+        edition: lire_reglage("edition").is_some_and(|v| v == "1"),
+        a_cocher: None,
+        info: String::new(),
     };
     // after an update, the previous files go; then one look at GitHub, in the background (a failure says nothing)
     lenses_of_truth::maj::nettoyer();

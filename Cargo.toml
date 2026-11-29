@@ -2,7 +2,7 @@
 name = "lenses-of-truth"
 version = "0.1.2"
 edition = "2024"
-description = "Lenses of Truth: live tracker of what is left to find in the latest save of the Zelda: Ocarina of Time remake (local, read only)"
+description = "Lenses of Truth: live tracker of what is left to find in the latest save of the Zelda: Ocarina of Time remake (local, read only by default)"
 publish = false
 license = "MIT"
 repository = "https://github.com/neotoxicfr/lenses-of-truth"
@@ -20,7 +20,7 @@ maintainer = "neotoxicfr <1340877+neotoxicfr@users.noreply.github.com>"
 section = "games"
 # the window libraries are opened at run time (dlopen), which $auto cannot see
 depends = "$auto, libxkbcommon0, libegl1, libwayland-client0 | libx11-6"
-extended-description = "Keep it open next to the game: it reads the latest Longshot save, read only, and lists everything left to find, what it takes, and what you can do right now."
+extended-description = "Keep it open next to the game: it reads the latest Longshot save (read only unless you turn on editing) and lists everything left to find, what it takes, and what you can do right now."
 assets = [
     ["target/release/lenses-of-truth", "usr/bin/", "755"],
     ["target/release/lenses-of-truth-console", "usr/bin/", "755"],
