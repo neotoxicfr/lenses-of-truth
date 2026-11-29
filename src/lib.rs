@@ -28,6 +28,8 @@ pub enum Test {
     Parmi(u32, u32, Vec<u32>), // hash, default, values: a quest at one of these steps or later (a mask sold)
     Gs(u64),                   // Gold Skulltula: its key, or the key + 2
     Cle(u64),
+    Pas(Box<Test>), // « pas TEST » : le jeu demande parfois qu'une chose ne soit pas encore faite
+    Ou(Vec<Test>),  // « A/B » : le même objet suivi par deux cases (vu depuis deux cartes), l'une suffit
     Jamais,
 }
 
@@ -209,6 +211,12 @@ fn nombre<T: std::str::FromStr>(t: Option<&&str>) -> Result<T, String> {
 
 /// « bool H D », « enum H D END », « min H D N », « parmi H D V… », « gs ID », « cle ID » (anything else: never done).
 fn lire_test(texte: &str) -> Result<Test, String> {
+    if let Some(reste) = texte.strip_prefix("pas ") {
+        return Ok(Test::Pas(Box::new(lire_test(reste)?)));
+    }
+    if texte.contains('/') {
+        return Ok(Test::Ou(texte.split('/').map(lire_test).collect::<Result<_, _>>()?));
+    }
     let t: Vec<&str> = texte.split(' ').collect();
     Ok(match t[0] {
         "bool" => Test::Bool(nombre(t.get(1))?, nombre(t.get(2))?),
@@ -435,7 +443,9 @@ pub fn marquer(d: &[u8], test: &Test, fait: bool) -> Result<Vec<u8>, String> {
             }
             d.extend(suite);
         }
-        Test::Jamais => {
+        // deux cases pour le même objet : la première suffit pour « fait » (le retour arrière n'existe pas)
+        Test::Ou(v) if fait && !v.is_empty() => return marquer(&d, &v[0], true),
+        Test::Pas(_) | Test::Ou(_) | Test::Jamais => {
             return Err(t(
                 "cette ligne ne se lit pas dans la sauvegarde",
                 "this line is not read from the save",
@@ -518,6 +528,8 @@ fn verifie(t: &Test, s: &Save) -> bool {
         Test::Parmi(h, d, v) => v.contains(s.vals.get(h).unwrap_or(d)),
         Test::Gs(k) => s.cles.contains(k) || s.cles.contains(&(k + 2)),
         Test::Cle(k) => s.cles.contains(k),
+        Test::Pas(t) => !verifie(t, s),
+        Test::Ou(v) => v.iter().any(|t| verifie(t, s)),
         Test::Jamais => false,
     }
 }
@@ -973,6 +985,19 @@ impl Suivi {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The same chest seen from two maps (« A/B »): either field makes it done ; « pas X » is the opposite of X.
+    #[test]
+    fn deux_cases_pour_un_objet_et_la_negation() {
+        let s = Save {
+            vals: HashMap::from([(1, 0), (2, 1)]),
+            cles: HashSet::new(),
+        };
+        assert!(verifie(&lire_test("bool 1 0/bool 2 0").unwrap(), &s));
+        assert!(!verifie(&lire_test("bool 1 0/bool 3 0").unwrap(), &s));
+        assert!(verifie(&lire_test("pas bool 1 0").unwrap(), &s));
+        assert!(!verifie(&lire_test("pas bool 2 0").unwrap(), &s));
+    }
 
     /// The current launcher's settings.json: « uiLanguage » is read, null gives none, the game's « language » is not taken.
     #[test]
