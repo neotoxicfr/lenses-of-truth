@@ -30,14 +30,15 @@ for it.
 
 | | |
 |---|---|
-| 📦 **The whole 100 %** | 429 items: chests, Gold Skulltulas, Pieces of Heart, Great Fairies, Big Poes, magic beans, the Skulltula House and minigame rewards, the trading sequences, the story and the side quests. |
-| ● ○ ✓ **Feasible now** | Each item checks its requirements against your save: items, songs, adult age, Epona, rupees, Gold Skulltula tokens, story progress and access to the area. One tick hides everything you cannot do yet. |
+| 📦 **The whole 100 %** | 439 items: every chest one by one, Gold Skulltulas, Pieces of Heart and Heart Containers, Great Fairies, Big Poes, magic beans, the Skulltula House and minigame rewards, the trading sequences, the story and the side quests. |
+| ● ○ ✓ **Feasible now** | Each item checks its requirements against your save: what you can get (an item, a song, the adult age, a place reached, story progress), not what you hold right now, so a line does not hide just because you need to buy something or plant a bean first. One tick hides everything you cannot do yet. |
+| 🔎 **Checked against the game** | Every item, its place, requirements and reward were checked against the game's own data. What only playing can settle is listed in [docs/a-verifier-en-jeu.md](docs/a-verifier-en-jeu.md). |
 | 📊 **Done / feasible / total** | Double progress bars and counts such as `7/9/13`: what you have done, what you could do right now, and the total. |
 | 🧭 **By chapter or by area** | Follow the story chapter by chapter, or browse the places in the order the story leads you there, each grouped by kind (chests, Skulltulas, quests…). An option follows the area you are in. |
 | ✨ **Just done** | What you picked up since the window opened, always in view, plus your hearts, magic, tokens, rupees and current location. |
 | 🌐 **English or French** | Auto follows the Longshot launcher's language, else the system's; or pick one in the settings. Names are the game's own. |
 | 🎨 **Longshot's look** | The launcher's colours, fonts and colour stripe, framed in your profile colour. |
-| 🔒 **Read only** | It never touches a save. It writes only its own settings file (and, run as an AppImage, its menu entry and icon). |
+| 🔒 **Read only by default** | It never touches a save unless you turn on *Change the save* in the settings. It writes only its own settings file (and, run as an AppImage, its menu entry and icon). |
 
 ## Download
 
@@ -87,7 +88,11 @@ many slots it found.
 - **Only what is feasible**: hides what needs an item, a song or the adult age you do not have yet.
 - **Also show what is done**: brings back the ticked items.
 - **Search**: by item, place or anything in the description.
-- **Settings**: language (Auto, English, French), *follow the area you are in*, updates, and the save folder.
+- **Settings**: language (Auto, English, French), *follow the area you are in*, updates, the save folder, and *Change
+  the save*.
+- **Change the save** (off by default, game closed only): a click on a line's mark ticks or unticks it in the save. It
+  sets the field the game reads, without giving the item or moving on what depends on it. A copy of the save as it
+  was is kept each time in the `lenses-of-truth-copies` folder next to the settings.
 - **Updates**: when a newer version is out, a button appears at the top. The Windows program and the AppImage update
   themselves (downloaded from the release, checksum checked, started again); with a .deb or .rpm it opens the release page.
 
@@ -99,15 +104,19 @@ single print, `--lignes N` for a longer list).
 
 ## FAQ
 
-**Can it break my save?** No. It only reads `progress.sav` and `caption.sav`, never writes them, and keeps working
-while the game writes.
+**Can it break my save?** Not as it comes: it only reads `progress.sav` and `caption.sav` and keeps working while the
+game writes. *Change the save* writes them only when you ask, with the game closed, after keeping a copy.
 
 **Does it spoil the game?** It names every item left and how to get it, as a walkthrough would. The story steps
 show up chapter by chapter, and you choose what to look at.
 
-**An item says "not feasible yet" but I can get it.** The requirements come from walkthroughs of the remake, and from
-the 1998 game where the remake ones say nothing. Open an issue with the item and what you saw in game: the catalogue
-is fixed line by line.
+**Where do the requirements come from?** From the game's own data: what each place holds, what each event gives and
+asks for. Each of the 439 items was checked this way, and what was seen in game comes first. What the data cannot
+settle (often what the program decides as you play) waits in [docs/a-verifier-en-jeu.md](docs/a-verifier-en-jeu.md),
+place by place, each point saying where to go and what to look at.
+
+**An item says "not feasible yet" but I can get it.** Open an issue with the item and what you saw in game, or tick the
+matching point of [docs/a-verifier-en-jeu.md](docs/a-verifier-en-jeu.md): the catalogue is fixed line by line.
 
 **Does it need the internet, or the game files?** No game file: everything it needs is built into the program. At start it
 asks GitHub once whether a newer version is out (turn it off in the settings); nothing else goes out.
@@ -136,7 +145,6 @@ sh scripts/ci.sh
 ```
 GitHub Actions runs the same checks on Windows and Linux for each pull request, and a `vX.Y.Z` tag builds the Windows
 programs, the AppImage, the .deb and the .rpm, and publishes the release.
-archives and publishes the release.
 
 ## How it works
 
@@ -149,7 +157,7 @@ catalogue.tsv ─────┴──────────► what is feasib
 - **Saves.** A header, then (hash, value) pairs grouped in sections, then the 64-bit keys of the objects already
   taken in the world. `src/lib.rs` picks the most recently written `progress.sav`, reads it, and tells for each item
   whether it is done and whether it is feasible.
-- **Catalogue.** `catalogue.tsv` holds the 429 items, one per line: chapter, area, name and how to get it (French and
+- **Catalogue.** `catalogue.tsv` holds the 439 items, one per line: chapter, area, name and how to get it (French and
   English), the "done" test (a save flag, a quest step, a placed object) and the "feasible" tests (paths, each a list
   of requirements, each a set of alternatives). It is built into the program; `--catalogue PATH` loads another one,
   to try a change without rebuilding.
@@ -162,7 +170,7 @@ catalogue.tsv ─────┴──────────► what is feasib
 | `src/main.rs` | The window |
 | `src/theme.rs` | Longshot launcher look |
 | `src/bin/lenses-of-truth-console.rs` | Text version |
-| `catalogue.tsv` | The 429 items and their requirements |
+| `catalogue.tsv` | The 439 items and their requirements |
 | `assets/` | Icon (`.png`, `.ico`, `.res`), Linux menu entry, Inter fonts |
 | `scripts/` | Local checks, Linux install, icon drawing |
 

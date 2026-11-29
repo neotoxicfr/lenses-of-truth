@@ -29,7 +29,7 @@ pub enum Test {
     Gs(u64),                   // Gold Skulltula: its key, or the key + 2
     Cle(u64),
     Pas(Box<Test>), // « pas TEST » : le jeu demande parfois qu'une chose ne soit pas encore faite
-    Ou(Vec<Test>),  // « A/B » : le même objet suivi par deux cases (vu depuis deux cartes), l'une suffit
+    Ou(Vec<Test>), // « A/B » : le même objet suivi par deux cases (vu depuis deux cartes), l'une suffit
     Jamais,
 }
 
@@ -215,7 +215,9 @@ fn lire_test(texte: &str) -> Result<Test, String> {
         return Ok(Test::Pas(Box::new(lire_test(reste)?)));
     }
     if texte.contains('/') {
-        return Ok(Test::Ou(texte.split('/').map(lire_test).collect::<Result<_, _>>()?));
+        return Ok(Test::Ou(
+            texte.split('/').map(lire_test).collect::<Result<_, _>>()?,
+        ));
     }
     let t: Vec<&str> = texte.split(' ').collect();
     Ok(match t[0] {
