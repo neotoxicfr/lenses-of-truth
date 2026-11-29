@@ -2,12 +2,13 @@ name: CodeRabbit review
 
 # Pull requests into dev: the « review » status, required by the dev ruleset, turns green only once CodeRabbit really
 # reviewed the CURRENT head commit (its review on that commit, or its check « Review completed »), or had nothing to
-# review (« No files to review »: catalogue.tsv, docs or assets only). A new commit has no status yet, so the merge
+# review (« No files to review »: only catalogue.tsv, Cargo.lock, assets/ or docs/, the path_filters of .coderabbit.yaml). A new commit has no status yet, so the merge
 # waits for its own review. A skipped review (fewer than 10 stars: no automatic review; quota; error) stays pending:
 # CodeRabbit ignores bots, so a person asks « @coderabbitai full review » in the pull request.
 # Once green, the owner's pull request is set to auto-merge on that very commit (--match-head-commit).
-# Pull requests from forks get a read-only token: their status comes from the check_run and review runs.
-# check_run and pull_request_review read this file on the default branch.
+# Pull requests from forks get a read-only token (pull_request and pull_request_review alike): their status comes
+# from the check_run run only, which reads this file on the default branch; pull_request_review reads the pull
+# request's own copy.
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
@@ -34,7 +35,8 @@ jobs:
   porte:
     if: >-
       (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) ||
-      (github.event_name == 'pull_request_review' && github.event.review.user.login == 'coderabbitai[bot]') ||
+      (github.event_name == 'pull_request_review' && github.event.review.user.login == 'coderabbitai[bot]' &&
+        github.event.pull_request.head.repo.full_name == github.repository) ||
       (github.event_name == 'check_run' && github.event.check_run.app.slug == 'coderabbitai') ||
       github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
