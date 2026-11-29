@@ -2,7 +2,9 @@
 
 Thanks for helping. Changes go through a branch and a pull request into `dev`; GitHub Actions and CodeRabbit check it,
 and it is merged once both have. CodeRabbit does not review this repository on its own yet: ask it with a comment
-`@coderabbitai full review`. `dev` goes into `main` for a release.
+`@coderabbitai full review`. A pull request that only changes files CodeRabbit leaves out (`catalogue.tsv`, the docs,
+the assets) has nothing for it to review: it answers « No files to review » and the review status turns green on its
+own, no need to wait. `dev` goes into `main` for a release.
 
 ## Before opening a pull request
 

@@ -24,8 +24,10 @@ on:
 
 permissions: {}
 
+# one group per head commit for every writer of its status (pull_request, review, check_run): a run reads the review
+# state once it holds the group, so an older verdict cannot land after a newer one
 concurrency:
-  group: revue-${{ github.event.pull_request.number || github.event.check_run.head_sha || inputs.pr }}
+  group: revue-${{ github.event.pull_request.head.sha || github.event.check_run.head_sha || format('pr-{0}', inputs.pr) }}
   cancel-in-progress: false
 
 jobs:
