@@ -214,7 +214,11 @@ fn nombre<T: std::str::FromStr>(t: Option<&&str>) -> Result<T, String> {
 
 /// « bool H D », « enum H D END », « min H D N », « parmi H D V… », « gs ID », « cle ID » (anything else: never done).
 fn lire_test(texte: &str) -> Result<Test, String> {
-    if let Some(reste) = texte.strip_prefix("pas ") {
+    // the catalogue is written in English (the Longshot launcher's); the French words of earlier ones still read
+    if let Some(reste) = texte
+        .strip_prefix("not ")
+        .or_else(|| texte.strip_prefix("pas "))
+    {
         return Ok(Test::Pas(Box::new(lire_test(reste)?)));
     }
     if texte.contains('/') {
@@ -228,8 +232,8 @@ fn lire_test(texte: &str) -> Result<Test, String> {
         "enum" => Test::Enum(nombre(t.get(1))?, nombre(t.get(2))?, nombre(t.get(3))?),
         "min" => Test::Min(nombre(t.get(1))?, nombre(t.get(2))?, nombre(t.get(3))?),
         "gs" => Test::Gs(nombre(t.get(1))?),
-        "cle" => Test::Cle(nombre(t.get(1))?),
-        "parmi" => Test::Parmi(
+        "key" | "cle" => Test::Cle(nombre(t.get(1))?),
+        "oneof" | "parmi" => Test::Parmi(
             nombre(t.get(1))?,
             nombre(t.get(2))?,
             t.iter()
@@ -259,11 +263,11 @@ pub fn lire_catalogue(texte: &str, origine: &str) -> Result<Catalogue, String> {
         let erreur = |e: String| format!("{} ligne {} : {}", origine, n + 1, e);
         match ch[0] {
             "" => {}
-            "#chapitre" => {
+            "#chapter" | "#chapitre" => {
                 c.chapitres.push(ch.get(2).unwrap_or(&"?").to_string());
                 c.chapitres_en.push(ch.get(3).unwrap_or(&"").to_string());
             }
-            "#lieu" => {
+            "#place" | "#lieu" => {
                 let cle = ch.get(1).unwrap_or(&"").to_string();
                 c.lieux_en
                     .insert(cle.clone(), ch.get(3).unwrap_or(&"").to_string());
@@ -311,7 +315,20 @@ pub fn lire_catalogue(texte: &str, origine: &str) -> Result<Catalogue, String> {
                         .filter(|z| !z.is_empty())
                         .unwrap_or(&ch[1])
                         .to_string(),
-                    genre: ch.get(9).unwrap_or(&"coffre").to_string(),
+                    genre: match *ch.get(9).unwrap_or(&"coffre") {
+                        // the kinds in English (the launcher's catalogue), as `GENRES` keys them
+                        "story" => "histoire",
+                        "quest" => "quete",
+                        "minigame" => "jeu",
+                        "trade" => "echange",
+                        "chest" => "coffre",
+                        "heart" => "coeur",
+                        "fairy" => "fee",
+                        "bean" => "haricot",
+                        "poe" => "spectre",
+                        autre => autre,
+                    }
+                    .to_string(),
                     test: lire_test(ch[4]).map_err(erreur)?,
                     effets: ch.get(10).unwrap_or(&"").to_string(),
                     requis,
