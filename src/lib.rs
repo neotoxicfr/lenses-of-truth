@@ -424,6 +424,8 @@ pub fn marquer(d: &[u8], test: &Test, fait: bool) -> Result<Vec<u8>, String> {
             if fait {
                 cles.push(*k);
             }
+            // triée, comme le jeu l'écrit : une clé hors ordre est ignorée au chargement et perdue à la sauvegarde
+            cles.sort_unstable();
             d.truncate(debut);
             for c in cles.iter().chain([&0]) {
                 d.extend(c.to_le_bytes());
