@@ -32,7 +32,7 @@ for it.
 |---|---|
 | 📦 **The whole 100 %** | 439 items: every chest one by one, Gold Skulltulas, Pieces of Heart and Heart Containers, Great Fairies, Big Poes, magic beans, the Skulltula House and minigame rewards, the trading sequences, the story and the side quests. |
 | ● ○ ✓ **Feasible now** | Each item checks its requirements against your save: what you can get (an item, a song, the adult age, a place reached, story progress), not what you hold right now, so a line does not hide just because you need to buy something or plant a bean first. One tick hides everything you cannot do yet. |
-| 🔎 **Checked against the game** | Every item, its place, requirements and reward were checked against the game's own data. What only playing can settle is listed in [docs/a-verifier-en-jeu.md](docs/a-verifier-en-jeu.md). |
+| 🔎 **Checked against the game** | Every item, its place, requirements and reward were checked against the game's own data. What only playing can settle is listed in [docs/in-game-checks.md](docs/in-game-checks.md). |
 | 📊 **Done / feasible / total** | Double progress bars and counts such as `7/9/13`: what you have done, what you could do right now, and the total. |
 | 🧭 **By chapter or by area** | Follow the story chapter by chapter, or browse the places in the order the story leads you there, each grouped by kind (chests, Skulltulas, quests…). An option follows the area you are in. |
 | ✨ **Just done** | What you picked up since the window opened, always in view, plus your hearts, magic, tokens, rupees and current location. |
@@ -114,11 +114,11 @@ show up chapter by chapter, and you choose what to look at.
 
 **Where do the requirements come from?** From the game's own data: what each place holds, what each event gives and
 asks for. Each of the 439 items was checked this way, and what was seen in game comes first. What the data cannot
-settle (often what the program decides as you play) waits in [docs/a-verifier-en-jeu.md](docs/a-verifier-en-jeu.md),
+settle (often what the program decides as you play) waits in [docs/in-game-checks.md](docs/in-game-checks.md),
 place by place, each point saying where to go and what to look at.
 
 **An item says "not feasible yet" but I can get it.** Open an issue with the item and what you saw in game, or tick the
-matching point of [docs/a-verifier-en-jeu.md](docs/a-verifier-en-jeu.md): the catalogue is fixed line by line.
+matching point of [docs/in-game-checks.md](docs/in-game-checks.md): the catalogue is fixed line by line.
 
 **Does it need the internet, or the game files?** No game file: everything it needs is built into the program. At start it
 asks GitHub once whether a newer version is out (turn it off in the settings); nothing else goes out.
