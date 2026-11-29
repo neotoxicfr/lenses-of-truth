@@ -486,6 +486,39 @@ pub fn candidats() -> Vec<PathBuf> {
     out
 }
 
+/// When the game saved this slot, as a sortable number: the date it writes in the slot's caption.sav
+/// (CaptionData.Date, local time). The files' own dates cannot tell: when the game starts, the launcher copies every
+/// slot into save-work, so the last one copied looked like the latest save.
+pub fn date_vignette(progress: &Path) -> Option<u64> {
+    use std::io::Read;
+    const DATE: [u32; 6] = [
+        0x9811_A3F7, // CaptionData.Date.Year
+        0xDFD8_40D3, // .Month
+        0xBD46_F485, // .Day
+        0x23F3_D75E, // .Hour
+        0x2785_3BF7, // .Minute
+        0x5EE5_0BED, // .Second
+    ];
+    let mut d = vec![];
+    fs::File::open(progress.with_file_name("caption.sav"))
+        .ok()?
+        .take(4096) // header and table (640 bytes); the rest is the picture
+        .read_to_end(&mut d)
+        .ok()?;
+    if u32_a(&d, 0)? != MAGIC {
+        return None;
+    }
+    let fin = (u32_a(&d, 8)? as usize).min(d.len());
+    let mut v = [None; 6];
+    for o in (0x20..fin.saturating_sub(7)).step_by(8) {
+        if let Some(i) = DATE.iter().position(|&h| Some(h) == u32_a(&d, o)) {
+            v[i] = u32_a(&d, o + 4);
+        }
+    }
+    let [a, mo, j, h, mi, s] = v.map(|x| x.map(u64::from));
+    Some(((((a? * 13 + mo?) * 32 + j?) * 24 + h?) * 60 + mi?) * 60 + s?)
+}
+
 pub fn date(p: &Path) -> Option<(SystemTime, u64)> {
     let m = fs::metadata(p).ok()?;
     Some((m.modified().ok()?, m.len()))
@@ -718,7 +751,9 @@ impl Suivi {
             }
             .into_iter()
             .filter_map(|p| date(&p).map(|d| (p, d)))
-            .max_by_key(|(_, (t, _))| *t),
+            // the date the game wrote first (see `date_vignette`), then the file's: the save-work copy of a slot
+            // wins over its save
+            .max_by_key(|(p, (t, _))| (date_vignette(p), *t)),
         };
         let Some((p, (t, taille))) = plus_recent else {
             let avait = self.actuel.take().is_some();
@@ -916,5 +951,38 @@ mod tests {
         let c = Path::new("p/profiles/autre/saves/save/acc/slot_00/progress.sav");
         assert_eq!(identite_slot(a), identite_slot(b));
         assert_ne!(identite_slot(a), identite_slot(c));
+    }
+
+    /// The latest save is the one the game dated last in caption.sav, not the last file copied by the launcher.
+    #[test]
+    fn date_vignette_ordonne_les_sauvegardes() {
+        let base = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/test-vignette");
+        let ecrire = |slot: &str, date: [u32; 6]| {
+            let dossier = base.join(slot);
+            fs::create_dir_all(&dossier).unwrap();
+            let mut d = vec![0u8; 0x20];
+            d[..4].copy_from_slice(&MAGIC.to_le_bytes());
+            let paires = [
+                (0x2785_3BF7, date[4]),
+                (0x9811_A3F7, date[0]),
+                (0xDFD8_40D3, date[1]),
+                (0xBD46_F485, date[2]),
+                (0x23F3_D75E, date[3]),
+                (0x5EE5_0BED, date[5]),
+            ];
+            for (h, v) in paires {
+                d.extend(u32::to_le_bytes(h));
+                d.extend(u32::to_le_bytes(v));
+            }
+            let fin = d.len() as u32;
+            d[8..12].copy_from_slice(&fin.to_le_bytes());
+            fs::write(dossier.join("caption.sav"), d).unwrap();
+            date_vignette(&dossier.join("progress.sav"))
+        };
+        let soir = ecrire("slot_00", [2026, 11, 28, 23, 29, 2]);
+        let avant = ecrire("slot_05", [2026, 11, 28, 23, 14, 18]);
+        let lendemain = ecrire("slot_01", [2026, 11, 29, 0, 0, 1]);
+        assert!(soir.is_some() && soir > avant && lendemain > soir);
+        assert_eq!(date_vignette(&base.join("absent/progress.sav")), None);
     }
 }
