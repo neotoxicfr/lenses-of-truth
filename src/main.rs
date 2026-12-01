@@ -474,9 +474,11 @@ impl eframe::App for Appli {
             egui::Frame::new().fill(theme::FOND).stroke(egui::Stroke::new(2.0, theme::profil())).corner_radius(14).inner_margin(egui::Margin::symmetric(20, 12)).show(ui, |ui| {
                 // the frame's own margins and stroke (12 + 12 + 2 + 2) are not part of the content height
                 ui.set_min_size(egui::vec2(ui.available_width(), haut - 28.0));
-                ui.horizontal_wrapped(|ui| {
+                let recherche = |ui: &mut egui::Ui, filtre: &mut String| {
                     ui.add_sized([260.0, 30.0], egui::TextEdit::singleline(filtre).hint_text(t("Chercher un objet, un lieu…", "Search an item, a place…")).align(egui::Align2::LEFT_CENTER));
-                    ui.add_space(12.0);
+                };
+                // the four buttons stay together on one line
+                let boutons = |ui: &mut egui::Ui, afficher: &mut Afficher, recompenses: &mut [bool; RECOMPENSES.len()]| {
                     for (v, nom, aide) in [
                         (Afficher::Possible, t("Possible", "Feasible"), t("Ce que la sauvegarde permet de faire maintenant, jusqu'au chapitre en cours", "What the save lets you do now, up to the current chapter")),
                         (Afficher::Reste, t("Reste", "Left"), t("Tout ce qui n'est pas fait, jusqu'au chapitre en cours", "Everything not done, up to the current chapter")),
@@ -489,20 +491,34 @@ impl eframe::App for Appli {
                             *afficher = v;
                         }
                     }
-                    // the reward filter: a check box per type, all ticked at start
+                    // the reward filter: a box per type, all ticked at start; the button says « ✓ Reward » or « Reward 6/8 »
                     let coches = recompenses.iter().filter(|&&c| c).count();
-                    let marque = if coches == recompenses.len() { Marque::Coche } else { Marque::Texte(format!("{coches}/{}", recompenses.len())) };
+                    let (marque, texte) = if coches == recompenses.len() {
+                        (Marque::Coche, t("Récompense", "Reward").to_string())
+                    } else {
+                        (Marque::Rien, format!("{} {coches}/{}", t("Récompense", "Reward"), recompenses.len()))
+                    };
                     let (bouton, _) = egui::containers::menu::MenuButton::from_button(egui::Button::new("").min_size(egui::vec2(130.0, 30.0)))
                         .config(egui::containers::menu::MenuConfig::new().close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside))
                         .ui(ui, |ui| {
                             for (k, (_, fr, en)) in RECOMPENSES.iter().enumerate() {
-                                ui.checkbox(&mut recompenses[k], t(fr, en));
+                                case_a_cocher(ui, &mut recompenses[k], t(fr, en));
                             }
-                        })
-                        ;
-                    peindre_bouton(ui, &bouton, marque, t("Récompense", "Reward"), true);
+                        });
+                    peindre_bouton(ui, &bouton, marque, &texte, true);
                     bouton.on_hover_text(t("Ne lister que certains types de récompense", "List only some reward types"));
-                });
+                };
+                // 260 (search) + 3 x 96 + 130 (buttons) + the gaps: when there is no room, the search goes on its own line above
+                if ui.available_width() >= 260.0 + 96.0 * 3.0 + 130.0 + 5.0 * 8.0 {
+                    ui.horizontal(|ui| {
+                        recherche(ui, filtre);
+                        ui.add_space(12.0);
+                        boutons(ui, afficher, recompenses);
+                    });
+                } else {
+                    recherche(ui, filtre);
+                    ui.horizontal(|ui| boutons(ui, afficher, recompenses));
+                }
                 if *edition && !info.is_empty() {
                     ui.add_space(4.0);
                     ui.label(RichText::new(info.as_str()).color(theme::MOUTARDE));
@@ -906,12 +922,56 @@ fn legende_barre(ui: &mut egui::Ui, r: egui::Rect, fin_utile: f32, items: &[(Col
     }
 }
 
+/// A check box drawn the same whether ticked or not: a rounded square (with a tick inside when ticked) and the text, on the
+/// height of the line. The whole row is clickable.
+fn case_a_cocher(ui: &mut egui::Ui, coche: &mut bool, texte: &str) {
+    let g = ui.painter().layout_no_wrap(
+        texte.to_owned(),
+        egui::FontId::proportional(15.0),
+        theme::CREME,
+    );
+    let (r, mut reponse) = ui.allocate_exact_size(
+        egui::vec2(18.0 + 8.0 + g.size().x, 24.0),
+        egui::Sense::click(),
+    );
+    if reponse.clicked() {
+        *coche = !*coche;
+        reponse.mark_changed();
+    }
+    let p = ui.painter();
+    if reponse.hovered() {
+        p.rect_filled(r.expand2(egui::vec2(4.0, 0.0)), 4.0, theme::CHOISI);
+    }
+    let c = egui::pos2(r.left() + 9.0, r.center().y);
+    let boite = egui::Rect::from_center_size(c, egui::vec2(16.0, 16.0));
+    p.rect_stroke(
+        boite,
+        3.0,
+        egui::Stroke::new(1.5, theme::CONTOUR_BOUTON),
+        egui::StrokeKind::Inside,
+    );
+    if *coche {
+        p.add(egui::Shape::line(
+            vec![
+                c + egui::vec2(-4.0, 0.5),
+                c + egui::vec2(-1.2, 3.5),
+                c + egui::vec2(4.5, -3.5),
+            ],
+            egui::Stroke::new(2.0, theme::MOUTARDE),
+        ));
+    }
+    p.galley(
+        egui::pos2(r.left() + 26.0, r.center().y - g.size().y / 2.0),
+        g,
+        theme::CREME,
+    );
+}
+
 /// What a button shows before its text.
 enum Marque {
     Rien,
     Coche,
     Rond,
-    Texte(String),
 }
 
 /// Paints, centred in a button's rectangle and on its height: an optional mark (drawn, not a font glyph), the text and an
@@ -926,11 +986,6 @@ fn peindre_bouton(ui: &egui::Ui, r: &egui::Response, marque: Marque, texte: &str
     let m = match &marque {
         Marque::Rien => 0.0,
         Marque::Coche | Marque::Rond => 12.0,
-        Marque::Texte(t) => {
-            p.layout_no_wrap(t.clone(), egui::FontId::proportional(15.0), theme::CREME)
-                .size()
-                .x
-        }
     };
     let avant = if m > 0.0 { m + 6.0 } else { 0.0 };
     let apres = if fleche { 7.0 + 8.0 } else { 0.0 };
@@ -954,10 +1009,6 @@ fn peindre_bouton(ui: &egui::Ui, r: &egui::Response, marque: Marque, texte: &str
             let c = egui::pos2(x + 6.0, cy);
             p.circle_stroke(c, 5.5, egui::Stroke::new(1.6, theme::CREME));
             p.circle_filled(c, 2.0, theme::CREME);
-        }
-        Marque::Texte(t) => {
-            let g = p.layout_no_wrap(t, egui::FontId::proportional(15.0), theme::CREME);
-            p.galley(egui::pos2(x, cy - g.size().y / 2.0), g, theme::CREME);
         }
     }
     x += avant;
