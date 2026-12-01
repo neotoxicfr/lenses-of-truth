@@ -1,8 +1,9 @@
 //! Lenses of Truth: a window that shows live the progress of the most recent Longshot save (read only unless the edit setting is on).
-//! Usage: `lenses-of-truth [--save PATH/progress.sav] [--catalogue PATH] [--par-zone] [--reglages]`; the same as text: `lenses-of-truth-console`.
+//! Usage: `lenses-of-truth [--save PATH/progress.sav] [--catalogue PATH] [--reglages]`; the same as text: `lenses-of-truth-console`.
 #![windows_subsystem = "windows"]
 
 use eframe::egui::{self, Color32, RichText};
+use lenses_of_truth::rangement::{Afficher, ranger, sous_texte};
 use lenses_of_truth::*;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -10,20 +11,13 @@ use std::time::{Duration, Instant};
 
 mod theme;
 
-#[derive(Clone, Copy, PartialEq)]
-enum Vue {
-    Chapitre(usize),
-    Zone(usize), // rank in the list of areas (sorted, stable from one frame to the next)
-    Manque,      // everything missing, from past chapters up to the current one
-}
-
 struct Appli {
     suivi: Option<Suivi>,
     erreur: String,
-    par_zone: bool, // sort by area (and in each area, by chapter) rather than by chapter
-    choix: Option<Vue>, // None: follow the current chapter (or the area you are in)
-    tout: bool,
-    faisable_seul: bool, // show only what the save already allows to do
+    afficher: Afficher,    // Possible (default), Reste, Tout
+    zone: Option<String>,  // the area chosen in the left column (None: all of them)
+    suivre: bool,          // the list follows the area Link is in; choosing an area turns it off
+    ouvert: Option<usize>, // the line opened in full (catalogue index)
     filtre: String,
     relu: Option<Instant>,
     reglages: Option<String>, // the settings window is open: the folder being typed
@@ -32,8 +26,6 @@ struct Appli {
     message: String,
     fenetre: String,                // stored window place (« x,y,width,height,max »)
     fenetre_bouge: Option<Instant>, // the window moved: its place is stored one second later (not at every frame)
-    autofocus: bool, // sorted by area: go back to the area you are in as soon as you change it (« autofocus » setting)
-    dernier_lieu: Option<String>,
     maj: Arc<Mutex<EtatMaj>>, // a newer release found on GitHub at start (« maj » setting), and its download
     edition: bool, // a click on an item's mark changes the save (« edition » setting, off by default)
     a_cocher: Option<(usize, PathBuf)>, // item clicked in edit mode (catalogue index, save shown then), ticked at the next frame
@@ -50,45 +42,6 @@ enum EtatMaj {
     Erreur(String),
 }
 
-/// The areas in the order the story leads to them (an unknown area goes last).
-const ORDRE_ZONES: &[&str] = &[
-    "KokiriForest",
-    "InsideTheDekuTree",
-    "LostWood",
-    "SacredForestMeadow",
-    "HyruleField",
-    "LonLonRanch",
-    "Market",
-    "HyruleCastle",
-    "KakarikoVillage",
-    "Graveyard",
-    "DeathMountainTrail",
-    "GoronCity",
-    "DodongoCavern",
-    "DeathMountainCrater",
-    "ZoraRiver",
-    "ZoraDomain",
-    "ZoraFountain",
-    "InsideJabuJabuBelly",
-    "LakeHylia",
-    "TimeTemple",
-    "ForestTemple",
-    "BossRush",
-    "FireTemple",
-    "IceCavern",
-    "WaterTemple",
-    "BottomOfTheWell",
-    "ShadowTemple",
-    "GerudoValley",
-    "GerudoFortress",
-    "GerudoTrainingGround",
-    "HountedWasteland",
-    "DesertColossus",
-    "SpiritTemple",
-    "GanonCastle",
-    "InsideGanonCastle",
-];
-
 impl eframe::App for Appli {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         // read the save at most twice a second, and repaint at least as often (the « … ago » texts)
@@ -96,10 +49,10 @@ impl eframe::App for Appli {
         let Appli {
             suivi,
             erreur,
-            par_zone,
-            choix,
-            tout,
-            faisable_seul,
+            afficher,
+            zone,
+            suivre,
+            ouvert,
             filtre,
             relu,
             reglages,
@@ -108,8 +61,6 @@ impl eframe::App for Appli {
             message,
             fenetre,
             fenetre_bouge,
-            autofocus,
-            dernier_lieu,
             maj,
             edition,
             a_cocher,
@@ -166,7 +117,6 @@ impl eframe::App for Appli {
         fenetre_reglages(
             ui.ctx(),
             reglages,
-            autofocus,
             edition,
             a_appliquer,
             message,
@@ -198,62 +148,14 @@ impl eframe::App for Appli {
             .zip(&e.faits)
             .map(|(x, &f)| !f && faisable(x, &e.save))
             .collect();
-        // per chapter: (done, feasible, total)
-        let mut par_ch = vec![(0usize, 0usize, 0usize); cat.chapitres.len()];
-        for ((x, &f), &p) in cat.elements.iter().zip(&e.faits).zip(&possibles) {
-            if let Some(c) = par_ch.get_mut(x.chapitre) {
-                c.0 += f as usize;
-                c.1 += p as usize;
-                c.2 += 1;
-            }
-        }
         let total = e.faits.iter().filter(|&&f| f).count();
         let total_possible = possibles.iter().filter(|&&p| p).count();
-        let manque_ici = cat
-            .elements
-            .iter()
-            .zip(&e.faits)
-            .filter(|(x, f)| !**f && x.chapitre <= en_cours)
-            .count();
-        // the areas, in story order; (key, done, total, feasible)
-        let mut zones: Vec<(&str, usize, usize, usize)> = vec![];
-        for ((x, &f), &p) in cat.elements.iter().zip(&e.faits).zip(&possibles) {
-            match zones.iter_mut().find(|z| z.0 == x.zone) {
-                Some(z) => {
-                    z.1 += f as usize;
-                    z.2 += 1;
-                    z.3 += p as usize;
-                }
-                None => zones.push((x.zone.as_str(), f as usize, 1, p as usize)),
-            }
-        }
-        zones.sort_by_key(|z| {
-            (
-                ORDRE_ZONES
-                    .iter()
-                    .position(|k| *k == z.0)
-                    .unwrap_or(usize::MAX),
-                cat.nom_lieu(z.0),
-            )
-        });
-        // the area you are in (location of the save), else the first one with something left
-        let ici = zones
-            .iter()
-            .position(|z| e.lieu.as_deref() == Some(z.0))
-            .or_else(|| zones.iter().position(|z| z.1 < z.2))
-            .unwrap_or(0);
-        // autofocus (area mode only): changing place in the game brings back the area you are in
-        if *dernier_lieu != e.lieu {
-            if *par_zone && *autofocus {
-                *choix = None;
-            }
-            dernier_lieu.clone_from(&e.lieu);
-        }
-        let vue = choix.unwrap_or(if *par_zone {
-            Vue::Zone(ici)
-        } else {
-            Vue::Chapitre(en_cours)
-        });
+        let n = e.faits.len().max(1);
+        // the area Link is in (location of the save): the list can follow it
+        let ici = e.lieu.as_deref();
+        let rangement = ranger(cat, &e.faits, &possibles, en_cours, ici, *afficher, filtre);
+        // the area shown: the one followed, or the one chosen (None: all of them)
+        let choisie: Option<String> = if *suivre { ici } else { zone.as_deref() }.map(String::from);
 
         // the launcher's colour stripe
         egui::Panel::top("bande")
@@ -279,7 +181,7 @@ impl eframe::App for Appli {
         // header: the followed game, its counters, the overall progress
         let entete = egui::Frame::new()
             .fill(theme::FOND)
-            .inner_margin(egui::Margin::symmetric(20, 12));
+            .inner_margin(egui::Margin::symmetric(20, 8));
         egui::Panel::top("haut")
             .frame(entete)
             .show_separator_line(false)
@@ -354,7 +256,7 @@ impl eframe::App for Appli {
                         }
                     });
                 });
-                ui.add_space(6.0);
+                ui.add_space(4.0);
                 ui.horizontal_wrapped(|ui| {
                     let pastille = |ui: &mut egui::Ui, nom: &str, valeur: String| {
                         egui::Frame::new()
@@ -394,10 +296,9 @@ impl eframe::App for Appli {
                         s.stat("PlayerStatus.CurrentRupee").to_string(),
                     );
                 });
-                ui.add_space(8.0);
-                let n = e.faits.len().max(1);
-                barre_double(ui, total, total_possible, n, 14.0);
                 ui.add_space(4.0);
+                barre_double(ui, total, total_possible, n, 12.0);
+                ui.add_space(2.0);
                 // the bar's legend: what is done, what is feasible now, what still waits
                 ui.horizontal(|ui| {
                     let point = |ui: &mut egui::Ui, c: Color32, texte: String| {
@@ -414,21 +315,20 @@ impl eframe::App for Appli {
                         ui,
                         theme::SABLE.gamma_multiply(0.55),
                         format!(
-                            "{} {} ({} {})",
+                            "{} {}",
                             total_possible,
-                            t("faisables maintenant", "feasible now"),
-                            t("fait compris :", "with done:"),
-                            total + total_possible
+                            t("possibles maintenant", "feasible now")
                         ),
                     );
                     point(
                         ui,
                         theme::FILET,
                         format!(
-                            "{} {} {}",
+                            "{} {} · {} {}",
                             n - total - total_possible,
-                            t("pas encore faisables, sur", "not feasible yet, out of"),
-                            n
+                            t("pas encore", "not yet"),
+                            n,
+                            t("en tout", "in all")
                         ),
                     );
                 });
@@ -443,7 +343,7 @@ impl eframe::App for Appli {
                 top: 16,
                 bottom: 16,
             });
-        egui::Panel::left("chapitres")
+        egui::Panel::left("zones")
             .default_size(340.0)
             .resizable(true)
             .frame(colonne)
@@ -476,111 +376,63 @@ impl eframe::App for Appli {
                 egui::ScrollArea::vertical()
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
-                        // switch with two boxes of the same size
+                        // the title, and the switch that makes the list follow the area Link is in (choosing an area turns it off)
                         ui.horizontal(|ui| {
-                            ui.add_sized(
-                                [86.0, 30.0],
-                                egui::Label::new(
-                                    RichText::new(t("CLASSER PAR", "SORT BY"))
-                                        .font(theme::titre(12.0))
-                                        .extra_letter_spacing(1.0)
-                                        .color(theme::ATTENUE),
-                                ),
+                            ui.label(
+                                RichText::new(t("ZONES", "AREAS"))
+                                    .font(theme::titre(12.0))
+                                    .extra_letter_spacing(1.0)
+                                    .color(theme::ATTENUE),
                             );
-                            ui.add_space(4.0);
-                            for (valeur, nom) in
-                                [(false, t("Chapitre", "Chapter")), (true, t("Zone", "Area"))]
-                            {
-                                if ui
-                                    .add_sized(
-                                        [88.0, 30.0],
-                                        egui::Button::new(nom).selected(*par_zone == valeur),
-                                    )
-                                    .clicked()
-                                    && *par_zone != valeur
-                                {
-                                    *par_zone = valeur;
-                                    *choix = None;
-                                }
-                            }
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    if ui
+                                        .add(
+                                            egui::Button::new(t("◎ Suivre", "◎ Follow"))
+                                                .selected(*suivre),
+                                        )
+                                        .on_hover_text(t(
+                                            "La liste suit la zone où est Link",
+                                            "The list follows the area Link is in",
+                                        ))
+                                        .clicked()
+                                    {
+                                        *suivre = !*suivre;
+                                    }
+                                },
+                            );
                         });
-                        ui.add_space(10.0);
+                        ui.add_space(6.0);
                         if ligne_menu(
                             ui,
-                            vue == Vue::Manque,
+                            choisie.is_none(),
                             "",
-                            t("Tout ce qui manque jusqu'ici", "Everything missing so far"),
-                            manque_ici.to_string(),
-                            None,
+                            t("Toutes les zones", "All areas"),
+                            (total, total_possible, n),
+                            false,
+                            false,
                         )
                         .clicked()
                         {
-                            *choix = Some(Vue::Manque);
+                            *suivre = false;
+                            *zone = None;
                         }
-                        // one line per chapter, or per area: (view, label, done, feasible, total, mark)
-                        let lignes: Vec<(Vue, &str, usize, usize, usize, &str)> = if *par_zone {
-                            zones
-                                .iter()
-                                .enumerate()
-                                .map(|(k, z)| {
-                                    (
-                                        Vue::Zone(k),
-                                        cat.nom_lieu(z.0),
-                                        z.1,
-                                        z.3,
-                                        z.2,
-                                        if k == ici { "▶ " } else { "" },
-                                    )
-                                })
-                                .collect()
-                        } else {
-                            (0..cat.chapitres.len())
-                                .map(|i| {
-                                    (
-                                        Vue::Chapitre(i),
-                                        cat.chapitre(i),
-                                        par_ch[i].0,
-                                        par_ch[i].1,
-                                        par_ch[i].2,
-                                        if i == en_cours { "▶ " } else { "" },
-                                    )
-                                })
-                                .collect()
-                        };
-                        for (v, t, a, p, b, ici_ou_en_cours) in lignes {
-                            let marque = if !ici_ou_en_cours.is_empty() {
-                                ici_ou_en_cours
-                            } else if a == b {
-                                "✓ "
-                            } else {
-                                ""
-                            };
-                            // done / feasible (done included) / total
+                        for z in &rangement.zones {
+                            let marque = if z.faits == z.total { "✓ " } else { "" };
                             if ligne_menu(
                                 ui,
-                                vue == v,
+                                choisie.as_deref() == Some(z.cle),
                                 marque,
-                                t,
-                                format!("{}/{}/{}", a, a + p, b),
-                                Some((a, p, b)),
+                                cat.nom_lieu(z.cle),
+                                (z.faits, z.possibles, z.total),
+                                ici == Some(z.cle),
+                                true,
                             )
                             .clicked()
                             {
-                                *choix = Some(v);
-                            }
-                        }
-                        let retour = if *par_zone {
-                            t("Revenir à la zone où tu es", "Back to where you are")
-                        } else {
-                            t(
-                                "Revenir au chapitre en cours",
-                                "Back to the current chapter",
-                            )
-                        };
-                        if choix.is_some() {
-                            ui.add_space(4.0);
-                            if ui.button(retour).clicked() {
-                                *choix = None;
+                                *suivre = false;
+                                *zone = Some(z.cle.to_string());
                             }
                         }
                     });
@@ -589,142 +441,85 @@ impl eframe::App for Appli {
         // in the centre: a dark rounded card in the green frame, like the launcher's pages
         let cadre = egui::Frame::new().fill(theme::profil()).inner_margin(16);
         egui::CentralPanel::default_margins().frame(cadre).show(ui, |ui| {
-            egui::Frame::new().fill(theme::FOND).corner_radius(16).inner_margin(egui::Margin::symmetric(24, 20)).show(ui, |ui| {
+            egui::Frame::new().fill(theme::FOND).corner_radius(16).inner_margin(egui::Margin::symmetric(20, 12)).show(ui, |ui| {
                 ui.set_min_size(ui.available_size());
-                ui.label(
-                    RichText::new(match vue {
-                        Vue::Manque => format!("{} ({})",
-                                    t("Ce qui manque jusqu'au chapitre en cours", "What is missing up to the current chapter"), cat.chapitre(en_cours)),
-                        Vue::Chapitre(i) => cat.chapitre(i).to_string(),
-                        Vue::Zone(k) => cat.nom_lieu(zones.get(k).map_or("", |z| z.0)).to_string(),
-                    })
-                    .font(theme::titre(38.0))
-                    .extra_letter_spacing(-1.5),
-                );
-                ui.add_space(8.0);
                 ui.horizontal(|ui| {
                     ui.add_sized([260.0, 30.0], egui::TextEdit::singleline(filtre).hint_text(t("Chercher un objet, un lieu…", "Search an item, a place…")).align(egui::Align2::LEFT_CENTER));
                     ui.add_space(12.0);
-                    ui.checkbox(faisable_seul, t("Seulement ce qui est faisable", "Only what is feasible")).on_hover_text(t("Cache ce qui demande un objet, un chant ou l'âge adulte que la sauvegarde n'a pas encore", "Hides what needs an item, a song or the adult age the save does not have yet"));
-                    if vue != Vue::Manque {
-                        ui.add_space(12.0);
-                        ui.checkbox(tout, t("Montrer aussi ce qui est fait", "Also show what is done"));
+                    for (v, nom, aide) in [
+                        (Afficher::Possible, t("Possible", "Feasible"), t("Ce que la sauvegarde permet de faire maintenant, jusqu'au chapitre en cours", "What the save lets you do now, up to the current chapter")),
+                        (Afficher::Reste, t("Reste", "Left"), t("Tout ce qui n'est pas fait, jusqu'au chapitre en cours", "Everything not done, up to the current chapter")),
+                        (Afficher::Tout, t("Tout", "All"), t("Tout le jeu, fait compris", "The whole game, done included")),
+                    ] {
+                        if ui.add_sized([84.0, 30.0], egui::Button::new(nom).selected(*afficher == v)).on_hover_text(aide).clicked() {
+                            *afficher = v;
+                        }
                     }
                 });
                 if *edition && !info.is_empty() {
                     ui.add_space(4.0);
                     ui.label(RichText::new(info.as_str()).color(theme::MOUTARDE));
                 }
-                ui.add_space(6.0);
+                ui.add_space(4.0);
                 ui.separator();
-                let cherche = filtre.to_lowercase();
-                let mut liste: Vec<(&Element, bool)> = cat
-                    .elements
-                    .iter()
-                    .zip(&e.faits)
-                    .map(|(x, &f)| (x, f))
-                    .filter(|(x, f)| match vue {
-                        Vue::Manque => !f && x.chapitre <= en_cours,
-                        Vue::Chapitre(i) => x.chapitre == i && (*tout || !f),
-                        Vue::Zone(k) => zones.get(k).map(|z| z.0) == Some(x.zone.as_str()) && (*tout || !f),
-                    })
-                    .filter(|(x, f)| !*faisable_seul || *f || faisable(x, &e.save))
-                    .filter(|(x, _)| cherche.is_empty() || [x.nom(), x.texte(), cat.nom_lieu(&x.lieu)].iter().any(|t| t.to_lowercase().contains(&cherche)))
-                    .collect();
-                // an area: grouped by kind, each kind in the order things unlock (done or feasible first, then chapter, then catalogue order);
-                // otherwise per chapter, the story first, then location by location
-                let par_genre = matches!(vue, Vue::Zone(_));
-                if par_genre {
-                    liste.sort_by_key(|(x, f)| (x.rang_genre(), !(*f || faisable(x, &e.save)), x.chapitre));
-                } else {
-                    liste.sort_by_key(|(x, _)| (x.chapitre, x.lieu != "Story" && x.lieu != "SideQuests", cat.nom_lieu(&x.lieu)));
-                }
-                let meme_groupe = |a: &Element, b: &Element| if par_genre { a.genre == b.genre } else { a.chapitre == b.chapitre && a.lieu == b.lieu };
+                let montrees: Vec<_> = rangement.zones.iter().filter(|z| !z.lignes.is_empty() && choisie.as_deref().is_none_or(|c| c == z.cle)).collect();
                 egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-                    if liste.is_empty() {
-                        ui.label(if !cherche.is_empty() { t("Rien ne correspond.", "Nothing matches.") } else if *faisable_seul { t("Rien de faisable ici pour l'instant.", "Nothing feasible here yet.") } else { t("Tout est fait ici.", "Everything is done here.") });
+                    if rangement.histoire.is_empty() && montrees.is_empty() {
+                        ui.label(if !filtre.is_empty() { t("Rien ne correspond.", "Nothing matches.") } else if *afficher == Afficher::Possible { t("Rien de faisable ici pour l'instant.", "Nothing feasible here yet.") } else { t("Tout est fait ici.", "Everything is done here.") });
                     }
-                    let mut k = 0;
-                    while k < liste.len() {
-                        let premier = liste[k].0;
-                        let (chap, lieu) = (premier.chapitre, premier.lieu.as_str());
-                        let fin = liste[k..].iter().position(|(x, _)| !meme_groupe(x, premier)).map_or(liste.len(), |d| k + d);
-                        if vue == Vue::Manque && (k == 0 || liste[k - 1].0.chapitre != chap) {
-                            ui.add_space(10.0);
-                            ui.label(RichText::new(cat.chapitre(chap)).font(theme::titre(19.0)));
+                    // one line of the list; a click opens it in full, a click on the mark of a feasible line ticks it in edit mode
+                    let mut ligne = |ui: &mut egui::Ui, i: usize, rang: usize| {
+                        let x = &cat.elements[i];
+                        let cochable = *edition && !e.faits[i] && possibles[i] && !x.effets.is_empty();
+                        let (clic, sur_marque) = ligne_objet(ui, x, i, e.faits[i], possibles[i], *ouvert == Some(i), cochable, rang);
+                        if sur_marque {
+                            *a_cocher = Some((i, e.chemin.clone()));
+                        } else if clic {
+                            *ouvert = if *ouvert == Some(i) { None } else { Some(i) };
                         }
-                        // done / feasible (done included) / total
-                        let (fait_ici, possible_ici, de_ici) = cat.elements.iter().zip(&e.faits).zip(&possibles).filter(|((x, _), _)| if par_genre { x.zone == premier.zone && x.genre == premier.genre } else { x.chapitre == chap && x.lieu == lieu }).fold((0, 0, 0), |(a, p, b), ((_, &f), &q)| (a + f as usize, p + (f || q) as usize, b + 1));
-                        let compte = format!("{}/{}/{}", fait_ici, possible_ici, de_ici);
-                        let titre = match vue {
-                            Vue::Manque => {
-                                format!("{} — {} {}", cat.nom_lieu(lieu), fin - k, t("à faire", "to do"))
+                    };
+                    let titre = |ui: &mut egui::Ui, nom: &str, ici_la: bool, compte: String| {
+                        ui.add_space(10.0);
+                        ui.horizontal(|ui| {
+                            let mut job = egui::text::LayoutJob::default();
+                            job.append(nom, 0.0, egui::TextFormat::simple(theme::titre(18.0), theme::CREME));
+                            if ici_la {
+                                job.append(&format!("  ● {}", t("ici", "here")), 0.0, egui::TextFormat::simple(theme::fort(14.0), theme::MOUTARDE));
                             }
-                            Vue::Chapitre(_) => format!("{} — {}", cat.nom_lieu(lieu), compte),
-                            Vue::Zone(_) => format!("{} — {}", premier.nom_genre(), compte),
-                        };
-                        egui::CollapsingHeader::new(RichText::new(titre).font(theme::fort(17.0))).id_salt((chap, lieu, premier.genre.as_str())).default_open(true).show(ui, |ui| {
-                            // an item: the label, then how to get it on its own line (readable at a glance next to the game)
-                            // to do and feasible: mustard dot; not feasible yet: greyed, with the reason on hover
-                            // one card per item, every other one on a lighter ground (like the rows of a spreadsheet)
-                            let espace = ui.spacing().item_spacing.y;
-                            ui.spacing_mut().item_spacing.y = 0.0;
-                            for (i, (x, f)) in liste[k..fin].iter().enumerate() {
-                                let possible = *f || faisable(x, &e.save);
-                                let (puce, couleur) = if *f {
-                                    ("✓", theme::SAUGE)
-                                } else if possible {
-                                    ("●", theme::MOUTARDE)
-                                } else {
-                                    ("○", theme::FILET)
-                                };
-                                let carte = egui::Frame::new().fill(if i % 2 == 1 { theme::RELIEF } else { theme::FOND }).corner_radius(6).inner_margin(egui::Margin::symmetric(8, 6));
-                                let r = carte.show(ui, |ui| {
-                                    ui.set_width(ui.available_width());
-                                    ui.spacing_mut().item_spacing.y = espace;
-                                    ui.horizontal(|ui| {
-                                    let marque = RichText::new(puce).size(12.0).color(couleur);
-                                    if *edition && !*f && possible && !x.effets.is_empty() {
-                                        // edit mode: the mark of a line not done but feasible ticks it in the save, giving
-                                        // what the game gives (there is no going back)
-                                        let b = ui.add_sized([16.0, 20.0], egui::Button::new(marque).frame(false));
-                                        if b.on_hover_text(t("Cocher dans la sauvegarde : elle reçoit ce que le jeu donne", "Tick in the save: it gets what the game gives")).clicked() {
-                                            *a_cocher = cat.elements.iter().position(|y| std::ptr::eq(y, *x)).map(|k| (k, e.chemin.clone()));
-                                        }
-                                    } else {
-                                        ui.add_sized([16.0, 20.0], egui::Label::new(marque));
-                                    }
-                                    ui.vertical(|ui| {
-                                        ui.label(RichText::new(x.nom()).font(theme::fort(15.0)).color(if *f {
-                                            theme::SAUGE
-                                        } else if possible {
-                                            theme::CREME
-                                        } else {
-                                            theme::ATTENUE
-                                        }));
-                                        // reward, conditions, detail: one line each, the first two with a label
-                                        let [recompense, conditions, detail] = x.parties();
-                                        for (nom, texte) in [(t("Récompense :", "Reward:"), recompense), (t("Conditions :", "Needs:"), conditions)] {
-                                            if !texte.is_empty() {
-                                                ui.horizontal_wrapped(|ui| {
-                                                    ui.spacing_mut().item_spacing.x = 5.0;
-                                                    ui.label(RichText::new(nom).size(14.0).color(theme::SABLE));
-                                                    ui.label(RichText::new(texte).size(14.0).color(theme::ATTENUE));
-                                                });
-                                            }
-                                        }
-                                        if !detail.is_empty() {
-                                            ui.label(RichText::new(detail).size(14.0).color(theme::ATTENUE));
-                                        }
-                                    });
-                                    });
+                            ui.label(job);
+                            if !compte.is_empty() {
+                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                    ui.label(RichText::new(compte).size(14.0).color(theme::ATTENUE));
                                 });
-                                if !possible {
-                                    r.response.on_hover_text(t("Pas encore faisable : il te manque un objet, un chant ou l'âge adulte demandé.", "Not feasible yet: you lack an item, a song or the adult age it needs."));
-                                }
                             }
                         });
-                        k = fin;
+                    };
+                    // the next story steps first
+                    if !rangement.histoire.is_empty() {
+                        titre(ui, t("Histoire", "Story"), false, t("la suite", "what is next").into());
+                        ui.spacing_mut().item_spacing.y = 2.0;
+                        for (rang, &i) in rangement.histoire.iter().enumerate() {
+                            ligne(ui, i, rang);
+                        }
+                        ui.spacing_mut().item_spacing.y = 6.0;
+                    }
+                    // then each area, its lines grouped by kind
+                    for z in montrees {
+                        let compte = format!("{} {} · {}/{} {}", z.possibles, t("possibles", "feasible"), z.faits, z.total, t("faits", "done"));
+                        titre(ui, cat.nom_lieu(z.cle), ici == Some(z.cle), compte);
+                        ui.spacing_mut().item_spacing.y = 2.0;
+                        let mut rang = 0;
+                        for (k, &i) in z.lignes.iter().enumerate() {
+                            let x = &cat.elements[i];
+                            if k == 0 || cat.elements[z.lignes[k - 1]].genre != x.genre {
+                                ui.add_space(4.0);
+                                ui.label(RichText::new(x.nom_genre()).font(theme::fort(13.0)).color(theme::SABLE));
+                                rang = 0;
+                            }
+                            ligne(ui, i, rang);
+                            rang += 1;
+                        }
+                        ui.spacing_mut().item_spacing.y = 6.0;
                     }
                 });
             });
@@ -874,7 +669,6 @@ fn bandeau_maj(ui: &mut egui::Ui, maj: &Arc<Mutex<EtatMaj>>) {
 fn fenetre_reglages(
     ctx: &egui::Context,
     saisie: &mut Option<String>,
-    autofocus: &mut bool,
     edition: &mut bool,
     a_appliquer: &mut Option<Option<PathBuf>>,
     message: &str,
@@ -896,16 +690,6 @@ fn fenetre_reglages(
                 }
             }
         });
-        ui.add_space(18.0);
-        ui.label(RichText::new(t("ZONES", "AREAS")).font(theme::titre(12.0)).extra_letter_spacing(1.0).color(theme::ATTENUE));
-        ui.add_space(4.0);
-        if ui
-            .checkbox(autofocus, t("Suivre la zone où tu es (classement par zone seulement)", "Follow the area you are in (sorting by area only)"))
-            .on_hover_text(t("Quand tu changes de zone en jeu, la liste y revient d'elle-même.", "When you change area in the game, the list jumps to it."))
-            .changed()
-        {
-            let _ = ecrire_reglage("autofocus", if *autofocus { "1" } else { "" });
-        }
         ui.add_space(18.0);
         // edit mode: off by default, the window stays read only
         ui.label(RichText::new(t("MODIFIER LA SAUVEGARDE", "CHANGE THE SAVE")).font(theme::titre(12.0)).extra_letter_spacing(1.0).color(theme::ATTENUE));
@@ -1018,16 +802,19 @@ fn barre_double(ui: &mut egui::Ui, faits: usize, faisables: usize, total: usize,
 }
 
 /// A line of the left column, like the launcher's settings menu: brown background and amber dot when it is
-/// chosen, the count on the right, a thin double bar below (`part` = done, feasible not done yet, total).
+/// chosen, the counts on the right (done/total, then +feasible in sand), and, when `barre`, a thin double bar below.
+/// `part` = done, feasible not done yet, total; `ici`: Link is in this area.
 fn ligne_menu(
     ui: &mut egui::Ui,
     choisi: bool,
     marque: &str,
     titre: &str,
-    compte: String,
-    part: Option<(usize, usize, usize)>,
+    part: (usize, usize, usize),
+    ici: bool,
+    barre: bool,
 ) -> egui::Response {
-    let fini = part.is_some_and(|(a, _, b)| a == b);
+    let (faits, possibles, total) = part;
+    let fini = faits == total;
     let fond = if choisi {
         theme::CHOISI
     } else {
@@ -1045,27 +832,37 @@ fn ligne_menu(
                 } else {
                     theme::FILET
                 }));
-                // the count first, on the right; the title takes the rest of the room and is cut (« … ») if too long
+                // the counts first, on the right; the title takes the rest of the room and is cut (« … ») if too long
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(RichText::new(compte).color(if fini {
+                    if possibles > 0 {
+                        ui.label(RichText::new(format!("+{possibles}")).color(theme::SABLE));
+                    }
+                    ui.label(RichText::new(format!("{faits}/{total}")).color(if fini {
                         theme::SAUGE
                     } else {
                         theme::ATTENUE
                     }));
                     ui.add_space(6.0);
                     ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                        ui.add(
-                            egui::Label::new(
-                                RichText::new(format!("{}{}", marque, titre))
-                                    .font(theme::fort(15.0)),
-                            )
-                            .truncate(),
+                        let mut job = egui::text::LayoutJob::default();
+                        job.append(
+                            &format!("{marque}{titre}"),
+                            0.0,
+                            egui::TextFormat::simple(theme::fort(15.0), theme::CREME),
                         );
+                        if ici {
+                            job.append(
+                                &format!("  ● {}", t("ici", "here")),
+                                0.0,
+                                egui::TextFormat::simple(theme::fort(13.0), theme::MOUTARDE),
+                            );
+                        }
+                        ui.add(egui::Label::new(job).truncate());
                     });
                 });
             });
-            if let Some((a, p, b)) = part {
-                barre_double(ui, a, p, b, 5.0);
+            if barre {
+                barre_double(ui, faits, possibles, total, 5.0);
             }
         });
     ui.add_space(2.0);
@@ -1075,6 +872,117 @@ fn ligne_menu(
         egui::Sense::click(),
     )
     .on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// One line of the list: the mark (done ✓, feasible ●, not yet ○), the name, and under it ONE line of text (what is
+/// missing, what it gives, the detail) cut with « … »; opened (`ouvert`), the text wraps in full.
+/// Returns (the line was clicked, the click was on the mark of a line that can be ticked in the save).
+#[allow(clippy::too_many_arguments)]
+fn ligne_objet(
+    ui: &mut egui::Ui,
+    x: &Element,
+    i: usize,
+    fait: bool,
+    possible: bool,
+    ouvert: bool,
+    cochable: bool,
+    rang: usize,
+) -> (bool, bool) {
+    let (puce, couleur) = if fait {
+        ("✓", theme::SAUGE)
+    } else if possible {
+        ("●", theme::MOUTARDE)
+    } else {
+        ("○", theme::FILET)
+    };
+    // every other line on a lighter ground (like the rows of a spreadsheet)
+    let carte = egui::Frame::new()
+        .fill(if rang % 2 == 1 {
+            theme::RELIEF
+        } else {
+            theme::FOND
+        })
+        .corner_radius(6)
+        .inner_margin(egui::Margin::symmetric(8, 4));
+    let mut marque = egui::Rect::NOTHING;
+    let r = carte.show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.horizontal(|ui| {
+            marque = ui
+                .add_sized(
+                    [16.0, 20.0],
+                    egui::Label::new(RichText::new(puce).size(12.0).color(couleur)),
+                )
+                .rect;
+            ui.vertical(|ui| {
+                let nom = egui::Label::new(RichText::new(x.nom()).font(theme::fort(15.0)).color(
+                    if fait {
+                        theme::SAUGE
+                    } else if possible {
+                        theme::CREME
+                    } else {
+                        theme::ATTENUE
+                    },
+                ));
+                ui.add(if ouvert { nom } else { nom.truncate() });
+                let sous = sous_texte(x, fait, possible);
+                let mut texte = egui::text::LayoutJob::default();
+                let mut ajouter = |t: &str, c: Color32| {
+                    if !texte.is_empty() {
+                        texte.append(
+                            " · ",
+                            0.0,
+                            egui::TextFormat::simple(theme::fort(14.0), theme::ATTENUE),
+                        );
+                    }
+                    texte.append(
+                        t,
+                        0.0,
+                        egui::TextFormat::simple(egui::FontId::proportional(14.0), c),
+                    );
+                };
+                if let Some(m) = sous.manque {
+                    ajouter(
+                        &format!("{} {m}", t("Il manque :", "Missing:")),
+                        theme::ALERTE,
+                    );
+                }
+                if let Some(d) = sous.donne {
+                    ajouter(&format!("{} {d}", t("Donne :", "Gives:")), theme::ATTENUE);
+                }
+                if !sous.detail.is_empty() {
+                    ajouter(sous.detail, theme::ATTENUE);
+                }
+                if !texte.is_empty() {
+                    let l = egui::Label::new(texte);
+                    ui.add(if ouvert { l } else { l.truncate() });
+                }
+            });
+        });
+    });
+    let reponse = ui
+        .interact(
+            r.response.rect,
+            r.response.id.with(("ligne", i)),
+            egui::Sense::click(),
+        )
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    let sur_marque = cochable
+        && reponse.clicked()
+        && reponse
+            .interact_pointer_pos()
+            .is_some_and(|p| marque.expand(4.0).contains(p));
+    if cochable
+        && reponse
+            .hover_pos()
+            .is_some_and(|p| marque.expand(4.0).contains(p))
+    {
+        reponse.clone().on_hover_text(t(
+            "Cocher dans la sauvegarde : elle reçoit ce que le jeu donne",
+            "Tick in the save: it gets what the game gives",
+        ));
+    }
+    (reponse.clicked(), sur_marque)
 }
 
 /// Run as an AppImage ($APPIMAGE: the file's path), the window's icon on Wayland comes from a menu entry matching its
@@ -1147,10 +1055,10 @@ fn main() -> eframe::Result {
     let appli = Appli {
         suivi,
         erreur,
-        par_zone: args.iter().any(|a| a == "--par-zone"),
-        choix: None,
-        tout: false,
-        faisable_seul: false,
+        afficher: Afficher::Possible,
+        zone: None,
+        suivre: true, // Lenses follows a game in progress: the list starts on the area Link is in
+        ouvert: None,
         filtre: String::new(),
         relu: None,
         reglages: args.iter().any(|a| a == "--reglages").then(String::new),
@@ -1159,8 +1067,6 @@ fn main() -> eframe::Result {
         message: String::new(),
         fenetre: lire_reglage("fenetre").unwrap_or_default(),
         fenetre_bouge: None,
-        autofocus: lire_reglage("autofocus").is_some_and(|v| v == "1"),
-        dernier_lieu: None,
         maj: Arc::new(Mutex::new(EtatMaj::Rien)),
         edition: lire_reglage("edition").is_some_and(|v| v == "1"),
         a_cocher: None,
