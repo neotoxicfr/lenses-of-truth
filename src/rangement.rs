@@ -27,6 +27,34 @@ pub struct Rangement<'a> {
     pub zones: Vec<Zone<'a>>,
 }
 
+/// The reward filter's choices: (catalogue key, French, English), in the order the menu lists them.
+pub const RECOMPENSES: &[(&str, &str, &str)] = &[
+    ("item", "Objets uniques", "One-off items"),
+    (
+        "heart",
+        "Fragments et réceptacles",
+        "Pieces of Heart and containers",
+    ),
+    ("skulltula", "Skulltulas d'or", "Gold Skulltulas"),
+    ("fairy", "Dons des fées", "Great Fairy gifts"),
+    ("rupees", "Rubis", "Rupees"),
+    (
+        "dungeon",
+        "Clés et objets de donjon",
+        "Keys and dungeon items",
+    ),
+    ("upgrade", "Munitions et améliorations", "Ammo and upgrades"),
+    ("other", "Le reste", "Everything else"),
+];
+
+/// Which entry of `RECOMPENSES` a line belongs to (an empty or unknown reward is « other »).
+fn rang_recompense(x: &Element) -> usize {
+    RECOMPENSES
+        .iter()
+        .position(|r| r.0 == x.recompense)
+        .unwrap_or(RECOMPENSES.len() - 1)
+}
+
 pub const HISTOIRE_MAX: usize = 2;
 
 /// The areas in the order the story leads to them (an unknown area goes last).
@@ -69,7 +97,9 @@ const ORDRE_ZONES: &[&str] = &[
 ];
 
 /// Files the catalogue. `faits`: done; `possibles`: not done and feasible (one per catalogue line); `en_cours`: the
-/// current chapter (lines of a later one are out of scope unless `Tout`); `ici`: the area Link is in.
+/// current chapter (lines of a later one are out of scope unless `Tout`); `ici`: the area Link is in; `recompenses`: one
+/// flag per entry of `RECOMPENSES`, the reward types to list (the counters and the story steps ignore it).
+#[allow(clippy::too_many_arguments)]
 pub fn ranger<'a>(
     cat: &'a Catalogue,
     faits: &[bool],
@@ -78,6 +108,7 @@ pub fn ranger<'a>(
     ici: Option<&str>,
     afficher: Afficher,
     cherche: &str,
+    recompenses: &[bool],
 ) -> Rangement<'a> {
     let cherche = cherche.to_lowercase();
     let dans_la_portee = |x: &Element| afficher == Afficher::Tout || x.chapitre <= en_cours;
@@ -123,7 +154,7 @@ pub fn ranger<'a>(
         z.faits += faits[i] as usize;
         z.possibles += possibles[i] as usize;
         z.total += 1;
-        if montre(i) && trouve(x) {
+        if montre(i) && trouve(x) && recompenses.get(rang_recompense(x)).copied().unwrap_or(true) {
             z.lignes.push(i);
         }
     }
@@ -256,7 +287,7 @@ mod tests {
 
     fn lancer<'a>(c: &'a Catalogue, ici: Option<&str>, a: Afficher, q: &str) -> Rangement<'a> {
         let (f, p) = etat(c);
-        ranger(c, &f, &p, 1, ici, a, q)
+        ranger(c, &f, &p, 1, ici, a, q, &[true; 8])
     }
     fn cles<'a>(r: &Rangement<'a>) -> Vec<&'a str> {
         r.zones.iter().map(|z| z.cle).collect()
@@ -337,8 +368,29 @@ mod tests {
         let (f, mut p) = etat(&c);
         p[1] = false;
         p[3] = true;
-        let r = ranger(&c, &f, &p, 2, None, Afficher::Possible, "");
+        let r = ranger(&c, &f, &p, 2, None, Afficher::Possible, "", &[true; 8]);
         assert_eq!(r.histoire, vec![2, 3]);
+    }
+
+    #[test]
+    fn le_filtre_de_recompense_ne_garde_que_les_types_coches() {
+        let mut c = cat();
+        c.elements[4].recompense = "heart".into();
+        c.elements[6].recompense = "rupees".into();
+        // 5 has no reward type: « other »
+        let (f, p) = etat(&c);
+        let avec = |coches: &[bool]| {
+            let r = ranger(&c, &f, &p, 1, None, Afficher::Tout, "", coches);
+            let z = r.zones.iter().find(|z| z.cle == "KokiriForest").unwrap();
+            (z.lignes.clone(), z.total)
+        };
+        let mut coches = [true; 8];
+        assert_eq!(avec(&coches).0, vec![6, 4, 5]);
+        coches[1] = false; // hearts off
+        assert_eq!(avec(&coches).0, vec![6, 5]);
+        coches = [false; 8];
+        coches[7] = true; // everything else only
+        assert_eq!(avec(&coches), (vec![5], 3)); // the area's counters do not change
     }
 
     #[test]
