@@ -11,6 +11,7 @@
 //! and `lenses-of-truth-console` (text in the terminal).
 
 pub mod maj;
+pub mod rangement;
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
