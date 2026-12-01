@@ -197,148 +197,164 @@ impl eframe::App for Appli {
             .frame(entete)
             .show_separator_line(false)
             .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    // the right side first (settings, update, place), then the left side in the rest of the width: its chips
-                    // go to the next line when the window is narrow
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
-                        if bouton_reglages(ui, false)
-                            .on_hover_text(t(
-                                "Réglages : dossier des sauvegardes, langue",
-                                "Settings: save folder, language",
-                            ))
-                            .clicked()
-                        {
-                            *reglages = Some(
-                                s.dossier
-                                    .as_ref()
-                                    .map(|d| d.display().to_string())
-                                    .unwrap_or_default(),
-                            );
-                        }
-                        bandeau_maj(ui, maj);
-                        if let Some(l) = &e.lieu {
-                            ui.add_space(8.0);
-                            ui.label(RichText::new(cat.nom_lieu(l)).font(theme::fort(15.0)));
-                            ui.label(RichText::new(t("Lieu", "Location")).color(theme::ATTENUE));
-                        }
-                        ui.with_layout(
-                            egui::Layout::left_to_right(egui::Align::Center).with_main_wrap(true),
-                            |ui| {
-                                // the slot followed; a click lists the others to follow one of them, or the most recent again
-                                ui.menu_button(
-                                    RichText::new(nom_slot(&e.chemin)).font(theme::titre(20.0)),
-                                    |ui| {
-                                        if ui
-                                            .selectable_label(
-                                                s.slot.is_none(),
-                                                t(
-                                                    "La plus récente (automatique)",
-                                                    "Most recent (automatic)",
-                                                ),
-                                            )
-                                            .clicked()
-                                        {
-                                            *slot_choisi = Some(None);
-                                            ui.close();
-                                        }
-                                        ui.separator();
-                                        for (cle, p, d) in s.emplacements() {
-                                            let lieu = lieu_du_jeu(&p, cat)
-                                                .map(|l| format!(" · {}", cat.nom_lieu(&l)))
-                                                .unwrap_or_default();
-                                            let quand = d
-                                                .map(|d| format!(" · {}", texte_date(d)))
-                                                .unwrap_or_default();
-                                            let texte = format!("{}{lieu}{quand}", numero_slot(&p));
-                                            if ui
-                                                .selectable_label(
-                                                    s.slot.as_deref() == Some(cle.as_str()),
-                                                    texte,
-                                                )
-                                                .on_hover_text(p.display().to_string())
-                                                .clicked()
-                                            {
-                                                *slot_choisi = Some(Some(cle));
-                                                ui.close();
-                                            }
-                                        }
-                                    },
+                // where the panel's content ends (a wrapping line's own width cannot be trusted for pushing to the right)
+                let x_fin = ui.max_rect().right();
+                ui.horizontal_wrapped(|ui| {
+                    // one wrapping line: the chips go to the next line when the window is narrow
+                    // the slot followed; a click lists the others to follow one of them, or the most recent again
+                    ui.menu_button(
+                        RichText::new(nom_slot(&e.chemin)).font(theme::titre(20.0)),
+                        |ui| {
+                            if ui
+                                .selectable_label(
+                                    s.slot.is_none(),
+                                    t("La plus récente (automatique)", "Most recent (automatic)"),
                                 )
-                                .response
-                                .on_hover_text(t(
-                                    "Choisir la sauvegarde suivie",
-                                    "Choose the save to follow",
-                                ));
-                                ui.label(
-                                    RichText::new(format!(
-                                        "{} {}",
-                                        t("sauvegardée", "saved"),
-                                        il_y_a(e.quand)
-                                    ))
-                                    .color(theme::ATTENUE),
-                                );
-                                let pastille = |ui: &mut egui::Ui, nom: &str, valeur: String| {
-                                    egui::Frame::new()
-                                        .fill(theme::RELIEF)
-                                        .stroke(egui::Stroke::new(1.0, theme::BORD_RELIEF))
-                                        .corner_radius(6)
-                                        .inner_margin(egui::Margin::symmetric(8, 1))
-                                        .show(ui, |ui| {
-                                            ui.horizontal(|ui| {
-                                                ui.label(RichText::new(nom).color(theme::ATTENUE));
-                                                ui.label(
-                                                    RichText::new(valeur).font(theme::fort(15.0)),
-                                                );
-                                            });
-                                        });
-                                };
-                                pastille(
-                                    ui,
-                                    t("Cœurs", "Hearts"),
-                                    format!(
-                                        "{}  +{}/4",
-                                        s.stat("PlayerStatus.MaxLife") / 4,
-                                        s.stat("PouchData.Obj_Heart_Piece.StockNum")
-                                    ),
-                                );
-                                pastille(
-                                    ui,
-                                    t("Magie", "Magic"),
-                                    magie(s.stat("PlayerStatus.MPMax")).to_string(),
-                                );
-                                pastille(
-                                    ui,
-                                    "Skulltulas",
-                                    format!("{}/100", s.stat("PouchData.Item_Token_Gold.StockNum")),
-                                );
-                                pastille(
-                                    ui,
-                                    t("Rubis", "Rupees"),
-                                    s.stat("PlayerStatus.CurrentRupee").to_string(),
-                                );
-                            },
+                                .clicked()
+                            {
+                                *slot_choisi = Some(None);
+                                ui.close();
+                            }
+                            ui.separator();
+                            for (cle, p, d) in s.emplacements() {
+                                let lieu = lieu_du_jeu(&p, cat)
+                                    .map(|l| format!(" · {}", cat.nom_lieu(&l)))
+                                    .unwrap_or_default();
+                                let quand = d
+                                    .map(|d| format!(" · {}", texte_date(d)))
+                                    .unwrap_or_default();
+                                let texte = format!("{}{lieu}{quand}", numero_slot(&p));
+                                if ui
+                                    .selectable_label(
+                                        s.slot.as_deref() == Some(cle.as_str()),
+                                        texte,
+                                    )
+                                    .on_hover_text(p.display().to_string())
+                                    .clicked()
+                                {
+                                    *slot_choisi = Some(Some(cle));
+                                    ui.close();
+                                }
+                            }
+                        },
+                    )
+                    .response
+                    .on_hover_text(t(
+                        "Choisir la sauvegarde suivie",
+                        "Choose the save to follow",
+                    ));
+                    ui.label(
+                        RichText::new(format!("{} {}", t("sauvegardée", "saved"), il_y_a(e.quand)))
+                            .color(theme::ATTENUE),
+                    );
+                    let pastille = |ui: &mut egui::Ui, nom: &str, valeur: String| {
+                        egui::Frame::new()
+                            .fill(theme::RELIEF)
+                            .stroke(egui::Stroke::new(1.0, theme::BORD_RELIEF))
+                            .corner_radius(6)
+                            .inner_margin(egui::Margin::symmetric(8, 1))
+                            .show(ui, |ui| {
+                                ui.horizontal(|ui| {
+                                    ui.label(RichText::new(nom).color(theme::ATTENUE));
+                                    ui.label(RichText::new(valeur).font(theme::fort(15.0)));
+                                });
+                            });
+                    };
+                    pastille(
+                        ui,
+                        t("Cœurs", "Hearts"),
+                        format!(
+                            "{}  +{}/4",
+                            s.stat("PlayerStatus.MaxLife") / 4,
+                            s.stat("PouchData.Obj_Heart_Piece.StockNum")
+                        ),
+                    );
+                    pastille(
+                        ui,
+                        t("Magie", "Magic"),
+                        magie(s.stat("PlayerStatus.MPMax")).to_string(),
+                    );
+                    pastille(
+                        ui,
+                        "Skulltulas",
+                        format!("{}/100", s.stat("PouchData.Item_Token_Gold.StockNum")),
+                    );
+                    pastille(
+                        ui,
+                        t("Rubis", "Rupees"),
+                        s.stat("PlayerStatus.CurrentRupee").to_string(),
+                    );
+                    bandeau_maj(ui, maj);
+                    // the place and the gear, pushed to the right when they fit on the line
+                    let lieu = e.lieu.as_deref().map(|l| cat.nom_lieu(l).to_owned());
+                    let mesure = |ui: &egui::Ui, t: &str, f: egui::FontId| {
+                        ui.painter()
+                            .layout_no_wrap(t.to_owned(), f, theme::CREME)
+                            .size()
+                            .x
+                    };
+                    let mot = t("Lieu", "Location");
+                    let largeur = 34.0
+                        + lieu.as_ref().map_or(0.0, |l| {
+                            mesure(ui, mot, egui::FontId::proportional(15.0))
+                                + mesure(ui, l, theme::fort(15.0))
+                                + 3.0 * ui.spacing().item_spacing.x
+                        });
+                    let reste = x_fin - ui.cursor().left() - largeur - 12.0;
+                    if reste > 0.0 {
+                        ui.add_space(reste.min(x_fin - ui.min_rect().left()));
+                    } else {
+                        // no room on this line: the place and the gear go together to the next one
+                        ui.end_row();
+                    }
+                    if let Some(l) = &lieu {
+                        ui.label(RichText::new(mot).color(theme::ATTENUE));
+                        ui.label(RichText::new(l.as_str()).font(theme::fort(15.0)));
+                    }
+                    if bouton_reglages(ui, false)
+                        .on_hover_text(t(
+                            "Réglages : dossier des sauvegardes, langue",
+                            "Settings: save folder, language",
+                        ))
+                        .clicked()
+                    {
+                        *reglages = Some(
+                            s.dossier
+                                .as_ref()
+                                .map(|d| d.display().to_string())
+                                .unwrap_or_default(),
                         );
-                    });
+                    }
                 });
                 ui.add_space(6.0);
-                // the overall bar, its legend written in it: done, feasible now, not yet
+                // the overall bar; its legend (done, feasible now, not yet) in its empty part, else under it
                 let r = barre_double(ui, total, total_possible, n, 22.0);
-                legende_dans_barre(
+                legende_barre(
                     ui,
                     r,
+                    r.left() + r.width() * (total + total_possible) as f32 / n as f32,
                     &[
-                        format!("{} {} ({} %)", total, t("faits", "done"), total * 100 / n),
-                        format!(
-                            "{} {}",
-                            total_possible,
-                            t("possibles maintenant", "feasible now")
+                        (
+                            theme::profil(),
+                            format!("{} {} ({} %)", total, t("faits", "done"), total * 100 / n),
                         ),
-                        format!(
-                            "{} {} · {} {}",
-                            n - total - total_possible,
-                            t("pas encore", "not yet"),
-                            n,
-                            t("en tout", "in all")
+                        (
+                            theme::MOUTARDE,
+                            format!(
+                                "{} {}",
+                                total_possible,
+                                t("possibles maintenant", "feasible now")
+                            ),
+                        ),
+                        (
+                            theme::FILET,
+                            format!(
+                                "{} {} · {} {}",
+                                n - total - total_possible,
+                                t("pas encore", "not yet"),
+                                n,
+                                t("en tout", "in all")
+                            ),
                         ),
                     ],
                 );
@@ -397,16 +413,22 @@ impl eframe::App for Appli {
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
-                                    if ui
-                                        .add(
-                                            egui::Button::new(t("◎ Suivre", "◎ Follow"))
-                                                .selected(*suivre),
-                                        )
-                                        .on_hover_text(t(
-                                            "La liste suit la zone où est Link",
-                                            "The list follows the area Link is in",
-                                        ))
-                                        .clicked()
+                                    let r = ui.add_sized(
+                                        [92.0, 28.0],
+                                        egui::Button::new("").selected(*suivre),
+                                    );
+                                    peindre_bouton(
+                                        ui,
+                                        &r,
+                                        Marque::Rond,
+                                        t("Suivre", "Follow"),
+                                        false,
+                                    );
+                                    if r.on_hover_text(t(
+                                        "La liste suit la zone où est Link",
+                                        "The list follows the area Link is in",
+                                    ))
+                                    .clicked()
                                     {
                                         *suivre = !*suivre;
                                     }
@@ -452,7 +474,7 @@ impl eframe::App for Appli {
             egui::Frame::new().fill(theme::FOND).stroke(egui::Stroke::new(2.0, theme::profil())).corner_radius(14).inner_margin(egui::Margin::symmetric(20, 12)).show(ui, |ui| {
                 // the frame's own margins and stroke (12 + 12 + 2 + 2) are not part of the content height
                 ui.set_min_size(egui::vec2(ui.available_width(), haut - 28.0));
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     ui.add_sized([260.0, 30.0], egui::TextEdit::singleline(filtre).hint_text(t("Chercher un objet, un lieu…", "Search an item, a place…")).align(egui::Align2::LEFT_CENTER));
                     ui.add_space(12.0);
                     for (v, nom, aide) in [
@@ -460,26 +482,26 @@ impl eframe::App for Appli {
                         (Afficher::Reste, t("Reste", "Left"), t("Tout ce qui n'est pas fait, jusqu'au chapitre en cours", "Everything not done, up to the current chapter")),
                         (Afficher::Tout, t("Tout", "All"), t("Tout le jeu, fait compris", "The whole game, done included")),
                     ] {
-                        if ui.add_sized([84.0, 30.0], egui::Button::new(nom).selected(*afficher == v)).on_hover_text(aide).clicked() {
+                        let actif = *afficher == v;
+                        let r = ui.add_sized([96.0, 30.0], egui::Button::new("").selected(actif));
+                        peindre_bouton(ui, &r, if actif { Marque::Coche } else { Marque::Rien }, nom, false);
+                        if r.on_hover_text(aide).clicked() {
                             *afficher = v;
                         }
                     }
                     // the reward filter: a check box per type, all ticked at start
                     let coches = recompenses.iter().filter(|&&c| c).count();
-                    let titre_menu = if coches == recompenses.len() {
-                        format!("{} ▾", t("Récompense", "Reward"))
-                    } else {
-                        format!("{} ({coches}) ▾", t("Récompense", "Reward"))
-                    };
-                    egui::containers::menu::MenuButton::from_button(egui::Button::new(titre_menu).min_size(egui::vec2(0.0, 30.0)))
+                    let marque = if coches == recompenses.len() { Marque::Coche } else { Marque::Texte(format!("{coches}/{}", recompenses.len())) };
+                    let (bouton, _) = egui::containers::menu::MenuButton::from_button(egui::Button::new("").min_size(egui::vec2(130.0, 30.0)))
                         .config(egui::containers::menu::MenuConfig::new().close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside))
                         .ui(ui, |ui| {
                             for (k, (_, fr, en)) in RECOMPENSES.iter().enumerate() {
                                 ui.checkbox(&mut recompenses[k], t(fr, en));
                             }
                         })
-                        .0
-                        .on_hover_text(t("Ne lister que certains types de récompense", "List only some reward types"));
+                        ;
+                    peindre_bouton(ui, &bouton, marque, t("Récompense", "Reward"), true);
+                    bouton.on_hover_text(t("Ne lister que certains types de récompense", "List only some reward types"));
                 });
                 if *edition && !info.is_empty() {
                     ui.add_space(4.0);
@@ -838,19 +860,120 @@ fn barre_double(
     r
 }
 
-/// Writes the legend of a bar inside it, left to right (cut at the bar's end), cream on a dark shadow.
-fn legende_dans_barre(ui: &egui::Ui, r: egui::Rect, textes: &[String]) {
-    let p = ui.painter().with_clip_rect(r);
-    let mut x = r.left() + 10.0;
-    for texte in textes {
-        let police = egui::FontId::proportional(13.0);
-        let ombre = p.layout_no_wrap(texte.clone(), police.clone(), Color32::BLACK);
-        let g = p.layout_no_wrap(texte.clone(), police, theme::CREME);
-        let y = r.center().y - g.size().y / 2.0;
-        p.galley(egui::pos2(x + 1.0, y + 1.0), ombre, Color32::BLACK);
+/// The legend of a bar: a swatch and a text per item. Right-aligned in the empty part of the bar (after `fin_utile`, the x
+/// where its colours stop) when it fits there, else on a line under the bar, so it never lies across two colours.
+fn legende_barre(ui: &mut egui::Ui, r: egui::Rect, fin_utile: f32, items: &[(Color32, String)]) {
+    let police = egui::FontId::proportional(13.0);
+    let galleys: Vec<_> = items
+        .iter()
+        .map(|(_, t)| {
+            ui.painter()
+                .layout_no_wrap(t.clone(), police.clone(), theme::CREME)
+        })
+        .collect();
+    let (pastille, ecart, marge) = (9.0, 22.0, 10.0);
+    let largeur: f32 = galleys
+        .iter()
+        .map(|g| pastille + 5.0 + g.size().x)
+        .sum::<f32>()
+        + ecart * (items.len() as f32 - 1.0);
+    if r.right() - marge - largeur < fin_utile + marge {
+        // not enough room in the empty part: one line under the bar
+        ui.horizontal(|ui| {
+            for (c, texte) in items {
+                ui.label(RichText::new("■").size(12.0).color(*c));
+                ui.label(RichText::new(texte.as_str()).size(13.0));
+                ui.add_space(10.0);
+            }
+        });
+        return;
+    }
+    let (mut x, cy) = (r.right() - marge - largeur, r.center().y);
+    let p = ui.painter();
+    for ((c, _), g) in items.iter().zip(galleys) {
+        p.rect_filled(
+            egui::Rect::from_center_size(
+                egui::pos2(x + pastille / 2.0, cy),
+                egui::vec2(pastille, pastille),
+            ),
+            2.0,
+            *c,
+        );
+        x += pastille + 5.0;
         let w = g.size().x;
-        p.galley(egui::pos2(x, y), g, theme::CREME);
-        x += w + 26.0;
+        p.galley(egui::pos2(x, cy - g.size().y / 2.0), g, theme::CREME);
+        x += w + ecart;
+    }
+}
+
+/// What a button shows before its text.
+enum Marque {
+    Rien,
+    Coche,
+    Rond,
+    Texte(String),
+}
+
+/// Paints, centred in a button's rectangle and on its height: an optional mark (drawn, not a font glyph), the text and an
+/// optional arrow, as one group.
+fn peindre_bouton(ui: &egui::Ui, r: &egui::Response, marque: Marque, texte: &str, fleche: bool) {
+    let p = ui.painter();
+    let g = p.layout_no_wrap(
+        texte.to_owned(),
+        egui::FontId::proportional(15.0),
+        theme::CREME,
+    );
+    let m = match &marque {
+        Marque::Rien => 0.0,
+        Marque::Coche | Marque::Rond => 12.0,
+        Marque::Texte(t) => {
+            p.layout_no_wrap(t.clone(), egui::FontId::proportional(15.0), theme::CREME)
+                .size()
+                .x
+        }
+    };
+    let avant = if m > 0.0 { m + 6.0 } else { 0.0 };
+    let apres = if fleche { 7.0 + 8.0 } else { 0.0 };
+    let mut x = r.rect.center().x - (avant + g.size().x + apres) / 2.0;
+    let cy = r.rect.center().y;
+    let trait_ = egui::Stroke::new(2.0, theme::CREME);
+    match marque {
+        Marque::Rien => {}
+        Marque::Coche => {
+            let c = egui::pos2(x + 6.0, cy);
+            p.add(egui::Shape::line(
+                vec![
+                    c + egui::vec2(-5.0, 0.5),
+                    c + egui::vec2(-1.5, 4.0),
+                    c + egui::vec2(5.5, -4.0),
+                ],
+                trait_,
+            ));
+        }
+        Marque::Rond => {
+            let c = egui::pos2(x + 6.0, cy);
+            p.circle_stroke(c, 5.5, egui::Stroke::new(1.6, theme::CREME));
+            p.circle_filled(c, 2.0, theme::CREME);
+        }
+        Marque::Texte(t) => {
+            let g = p.layout_no_wrap(t, egui::FontId::proportional(15.0), theme::CREME);
+            p.galley(egui::pos2(x, cy - g.size().y / 2.0), g, theme::CREME);
+        }
+    }
+    x += avant;
+    let w = g.size().x;
+    p.galley(egui::pos2(x, cy - g.size().y / 2.0), g, theme::CREME);
+    if fleche {
+        let c = egui::pos2(x + w + 7.0 + 4.0, cy);
+        p.add(egui::Shape::convex_polygon(
+            vec![
+                c + egui::vec2(-4.0, -2.0),
+                c + egui::vec2(4.0, -2.0),
+                c + egui::vec2(0.0, 3.0),
+            ],
+            theme::CREME,
+            egui::Stroke::NONE,
+        ));
     }
 }
 
