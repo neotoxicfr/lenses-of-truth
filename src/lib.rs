@@ -50,6 +50,8 @@ pub struct Element {
     pub test: Test,
     /// What the game writes when it is done (column 11, see `completer`); empty: unknown, the line cannot be ticked.
     pub effets: String,
+    /// What it gives, as a key of `rangement::RECOMPENSES` (column 12; empty: « other »).
+    pub recompense: String,
     /// What you need to do it: paths (one is enough), each a list of requirements
     /// (all needed), each a choice of tests. Empty: nothing to check.
     pub requis: Vec<Vec<Vec<Test>>>,
@@ -332,6 +334,7 @@ pub fn lire_catalogue(texte: &str, origine: &str) -> Result<Catalogue, String> {
                     .to_string(),
                     test: lire_test(ch[4]).map_err(erreur)?,
                     effets: ch.get(10).unwrap_or(&"").to_string(),
+                    recompense: ch.get(11).unwrap_or(&"").to_string(),
                     requis,
                 });
             }
@@ -1373,6 +1376,7 @@ mod tests {
             genre: String::new(),
             test: Test::Jamais,
             effets: String::new(),
+            recompense: String::new(),
             requis: vec![],
         };
         assert!(faisable(&e, &save));

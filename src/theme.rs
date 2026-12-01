@@ -21,6 +21,7 @@ pub const SABLE: Color32 = c(0xd8bc8c); // Ink.sand
 pub const ATTENUE: Color32 = c(0xc4b092); // Ink.muted: notes, counters
 pub const SAUGE: Color32 = c(0x7f9d53); // Ink.sage: what is done; default profile colour
 pub const MOUTARDE: Color32 = c(0xd8a840); // Ink.mustard: selection, to do
+pub const DISCRET: Color32 = c(0x7d6f5e); // a line not feasible yet: its padlock
 pub const ALERTE: Color32 = c(0xd98e6c); // soft alert: what is still missing for a line
 pub const CONTOUR_BOUTON: Color32 = Color32::from_rgba_premultiplied(0x9a, 0x91, 0x7e, 0x66); // Ink.button-outline #f2e3c666
 pub const BANDE: [Color32; 5] = [c(0xa9573c), MOUTARDE, SABLE, SAUGE, c(0x56643a)]; // ColourStripe

@@ -31,13 +31,13 @@ for it.
 | | |
 |---|---|
 | 📦 **The whole 100 %** | 439 items: every chest one by one, Gold Skulltulas, Pieces of Heart and Heart Containers, Great Fairies, Big Poes, magic beans, the Skulltula House and minigame rewards, the trading sequences, the story and the side quests. |
-| ● ○ ✓ **Feasible now** | Each item checks its requirements against your save: what you can get (an item, a song, the adult age, a place reached, story progress), not what you hold right now, so a line does not hide just because you need to buy something or plant a bean first. The default view shows only what you can do now. |
+| ● 🔒 ✓ **Feasible now** | Each item checks its requirements against your save: what you can get (an item, a song, the adult age, a place reached, story progress), not what you hold right now, so a line does not hide just because you need to buy something or plant a bean first. The default view shows only what you can do now. |
 | 🔎 **Checked against the game** | Every item, its place, requirements and reward were checked against the game's own data. What only playing can settle is listed in [docs/in-game-checks.md](docs/in-game-checks.md). |
 | 📊 **Done / feasible / total** | Double progress bars and counts such as `7/13 +2`: what you have done out of the total, and what you could do right now. |
 | 🧭 **By area** | The next story steps come first, then one group per area (the one you are in on top, then those with something to do, then in the order the story leads there), each grouped by kind (chests, Skulltulas, quests…). A line that is not feasible yet says what is missing. |
-| ✨ **Just done** | What you picked up since the window opened, always in view, plus your hearts, magic, tokens, rupees and current location. |
+| ✨ **Just done** | What you picked up since the window opened, always in view, plus your hearts, magic, Skulltulas, rupees and current location. |
 | 🌐 **English or French** | Auto follows the Longshot launcher's language, else the system's; or pick one in the settings. Names are the game's own. |
-| 🎨 **Longshot's look** | The launcher's colours, fonts and colour stripe, framed in your profile colour. |
+| 🎨 **Longshot's look** | The launcher's colours, fonts and colour stripe, edged in your profile colour. |
 | 🔒 **Read only by default** | It never touches a save unless you turn on *Change the save* in the settings. Otherwise it writes only its own settings file (and, run as an AppImage, its menu entry and icon); with it on, a ticked line also writes the save, through a temporary `.sav.lenses` file, after a copy in the `lenses-of-truth-copies` folder. |
 
 ## Download
@@ -87,11 +87,18 @@ It follows the most recent save. To follow another slot, click the slot name at 
 
 - **Feasible / Left / All**, above the list: what you can do now (up to the current chapter), everything not done up to
   the current chapter, or the whole game with what is done.
-- **Areas**, left: an area shows only its lines, with `done/total` and `+feasible`, and a bar. **Follow** (on by
-  default) keeps the list on the area you are in; choosing an area turns it off.
-- **A line**: its name, then one line of text (what is missing, what it gives, how to get it); a click opens it in full.
+- **Reward**, next to them: tick the kinds of reward to list (one-off items, Pieces of Heart and containers, Gold
+  Skulltulas, Great Fairy gifts, rupees, keys and dungeon items, ammo and upgrades, everything else); all are ticked at
+  start, and the button shows how many are.
+- **Areas**, left: an area shows only its lines, with `done/total` and `+feasible`, and a bar. One mark at most: ✓
+  when it is finished, *here* when you are in it. **Follow** (on by default) keeps the list on the area you are in;
+  choosing an area turns it off.
+- **A line**: a mustard dot when it is feasible, a padlock when it is not yet, ✓ when done; its name, then one line of
+  text (what is missing, what it gives, how to get it); a click opens it in full.
+- **The header**: the save followed, when it was saved, hearts, magic, Skulltulas, rupees, where you are, and a gear
+  for the settings; the bar under it says in words what is done, feasible now and not yet.
 - **Search**: by item, place or anything in the description.
-- **Settings**: language (Auto, English, French), updates, the save folder, and *Change
+- **Settings** (the gear): language (Auto, English, French), updates, the save folder, and *Change
   the save*.
 - **Change the save** (off by default, game closed only): a click on the mark of a feasible line ticks it in the save,
   as the game itself would: the reward or the content is given (rupees within your wallet, a Piece of Heart that
@@ -173,11 +180,11 @@ catalogue.tsv ─────┴──────────► what is feasib
 | Path | |
 |---|---|
 | `src/lib.rs` | Save and catalogue reading, done and feasible checks, settings |
-| `src/rangement.rs` | The list: the story first, then area by area; Feasible, Left or All; each line's text |
+| `src/rangement.rs` | The list: the story first, then area by area; Feasible, Left or All; the reward filter; each line's text |
 | `src/main.rs` | The window |
 | `src/theme.rs` | Longshot launcher look |
 | `src/bin/lenses-of-truth-console.rs` | Text version |
-| `catalogue.tsv` | The 439 items and their requirements |
+| `catalogue.tsv` | The 439 items, their requirements and the kind of reward each gives (last column) |
 | `assets/` | Icon (`.png`, `.ico`, `.res`), Linux menu entry, Inter fonts |
 | `scripts/` | Local checks, Linux install, icon drawing |
 
@@ -185,6 +192,10 @@ catalogue.tsv ─────┴──────────► what is feasib
 
 Bug reports, catalogue fixes and ideas are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md). Security issues go
 through [private reporting](SECURITY.md).
+
+## Credits
+
+UI ideas and mockups by [TEC10101](https://github.com/TEC10101), [issue #34](https://github.com/neotoxicfr/lenses-of-truth/issues/34).
 
 ## License
 
