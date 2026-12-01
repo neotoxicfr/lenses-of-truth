@@ -3,7 +3,7 @@
 #![windows_subsystem = "windows"]
 
 use eframe::egui::{self, Color32, RichText};
-use lenses_of_truth::rangement::{Afficher, ranger, sous_texte};
+use lenses_of_truth::rangement::{Afficher, RECOMPENSES, ranger, sous_texte};
 use lenses_of_truth::*;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -30,6 +30,7 @@ struct Appli {
     edition: bool, // a click on an item's mark changes the save (« edition » setting, off by default)
     a_cocher: Option<(usize, PathBuf)>, // item clicked in edit mode (catalogue index, save shown then), ticked at the next frame
     info: String,                       // what the last change did, or why it was refused
+    recompenses: [bool; RECOMPENSES.len()], // the reward types listed (all ticked at start)
 }
 
 /// Where the update stands: nothing (up to date, check off or failed quietly), a newer release, downloading, or an
@@ -65,6 +66,7 @@ impl eframe::App for Appli {
             edition,
             a_cocher,
             info,
+            recompenses,
         } = self;
         retenir_place(ui.ctx(), fenetre, fenetre_bouge);
         let Some(s) = suivi else {
@@ -134,7 +136,7 @@ impl eframe::App for Appli {
                 });
                 ui.label(t("Si tes sauvegardes sont ailleurs, indique leur dossier :", "If your saves are somewhere else, point to their folder:"));
                 ui.add_space(6.0);
-                if bouton_reglages(ui).clicked() {
+                if bouton_reglages(ui, true).clicked() {
                     *reglages = Some(s.dossier.as_ref().map(|d| d.display().to_string()).unwrap_or_default());
                 }
             });
@@ -153,7 +155,16 @@ impl eframe::App for Appli {
         let n = e.faits.len().max(1);
         // the area Link is in (location of the save): the list can follow it
         let ici = e.lieu.as_deref();
-        let rangement = ranger(cat, &e.faits, &possibles, en_cours, ici, *afficher, filtre);
+        let rangement = ranger(
+            cat,
+            &e.faits,
+            &possibles,
+            en_cours,
+            ici,
+            *afficher,
+            filtre,
+            recompenses,
+        );
         // the area shown: the one followed, or the one chosen (None: all of them)
         let choisie: Option<String> = if *suivre { ici } else { zone.as_deref() }.map(String::from);
 
@@ -186,7 +197,10 @@ impl eframe::App for Appli {
             .frame(entete)
             .show_separator_line(false)
             .show(ui, |ui| {
-                ui.horizontal(|ui| {
+                // where the panel's content ends (a wrapping line's own width cannot be trusted for pushing to the right)
+                let x_fin = ui.max_rect().right();
+                ui.horizontal_wrapped(|ui| {
+                    // one wrapping line: the chips go to the next line when the window is narrow
                     // the slot followed; a click lists the others to follow one of them, or the most recent again
                     ui.menu_button(
                         RichText::new(nom_slot(&e.chemin)).font(theme::titre(20.0)),
@@ -233,37 +247,12 @@ impl eframe::App for Appli {
                         RichText::new(format!("{} {}", t("sauvegardée", "saved"), il_y_a(e.quand)))
                             .color(theme::ATTENUE),
                     );
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if bouton_reglages(ui)
-                            .on_hover_text(t(
-                                "Choisir le dossier des sauvegardes et la langue",
-                                "Choose the save folder and the language",
-                            ))
-                            .clicked()
-                        {
-                            *reglages = Some(
-                                s.dossier
-                                    .as_ref()
-                                    .map(|d| d.display().to_string())
-                                    .unwrap_or_default(),
-                            );
-                        }
-                        bandeau_maj(ui, maj);
-                        if let Some(l) = &e.lieu {
-                            ui.add_space(12.0);
-                            ui.label(RichText::new(cat.nom_lieu(l)).font(theme::fort(15.0)));
-                            ui.label(RichText::new(t("Lieu", "Location")).color(theme::ATTENUE));
-                        }
-                    });
-                });
-                ui.add_space(4.0);
-                ui.horizontal_wrapped(|ui| {
                     let pastille = |ui: &mut egui::Ui, nom: &str, valeur: String| {
                         egui::Frame::new()
                             .fill(theme::RELIEF)
                             .stroke(egui::Stroke::new(1.0, theme::BORD_RELIEF))
-                            .corner_radius(8)
-                            .inner_margin(egui::Margin::symmetric(10, 4))
+                            .corner_radius(6)
+                            .inner_margin(egui::Margin::symmetric(8, 1))
                             .show(ui, |ui| {
                                 ui.horizontal(|ui| {
                                     ui.label(RichText::new(nom).color(theme::ATTENUE));
@@ -287,51 +276,88 @@ impl eframe::App for Appli {
                     );
                     pastille(
                         ui,
-                        t("Crânes d'or", "Tokens"),
-                        s.stat("PouchData.Item_Token_Gold.StockNum").to_string(),
+                        "Skulltulas",
+                        format!("{}/100", s.stat("PouchData.Item_Token_Gold.StockNum")),
                     );
                     pastille(
                         ui,
                         t("Rubis", "Rupees"),
                         s.stat("PlayerStatus.CurrentRupee").to_string(),
                     );
-                });
-                ui.add_space(4.0);
-                barre_double(ui, total, total_possible, n, 12.0);
-                ui.add_space(2.0);
-                // the bar's legend: what is done, what is feasible now, what still waits
-                ui.horizontal(|ui| {
-                    let point = |ui: &mut egui::Ui, c: Color32, texte: String| {
-                        ui.label(RichText::new("■").size(12.0).color(c));
-                        ui.label(RichText::new(texte).size(14.0).color(theme::ATTENUE));
-                        ui.add_space(10.0);
+                    bandeau_maj(ui, maj);
+                    // the place and the gear, pushed to the right when they fit on the line
+                    let lieu = e.lieu.as_deref().map(|l| cat.nom_lieu(l).to_owned());
+                    let mesure = |ui: &egui::Ui, t: &str, f: egui::FontId| {
+                        ui.painter()
+                            .layout_no_wrap(t.to_owned(), f, theme::CREME)
+                            .size()
+                            .x
                     };
-                    point(
-                        ui,
-                        theme::profil(),
-                        format!("{} {} ({} %)", total, t("faits", "done"), total * 100 / n),
-                    );
-                    point(
-                        ui,
-                        theme::SABLE.gamma_multiply(0.55),
-                        format!(
-                            "{} {}",
-                            total_possible,
-                            t("possibles maintenant", "feasible now")
-                        ),
-                    );
-                    point(
-                        ui,
-                        theme::FILET,
-                        format!(
-                            "{} {} · {} {}",
-                            n - total - total_possible,
-                            t("pas encore", "not yet"),
-                            n,
-                            t("en tout", "in all")
-                        ),
-                    );
+                    let mot = t("Lieu", "Location");
+                    let largeur = 34.0
+                        + lieu.as_ref().map_or(0.0, |l| {
+                            mesure(ui, mot, egui::FontId::proportional(15.0))
+                                + mesure(ui, l, theme::fort(15.0))
+                                + 3.0 * ui.spacing().item_spacing.x
+                        });
+                    let reste = x_fin - ui.cursor().left() - largeur - 12.0;
+                    if reste > 0.0 {
+                        ui.add_space(reste.min(x_fin - ui.min_rect().left()));
+                    } else {
+                        // no room on this line: the place and the gear go together to the next one
+                        ui.end_row();
+                    }
+                    if let Some(l) = &lieu {
+                        ui.label(RichText::new(mot).color(theme::ATTENUE));
+                        ui.label(RichText::new(l.as_str()).font(theme::fort(15.0)));
+                    }
+                    if bouton_reglages(ui, false)
+                        .on_hover_text(t(
+                            "Réglages : dossier des sauvegardes, langue",
+                            "Settings: save folder, language",
+                        ))
+                        .clicked()
+                    {
+                        *reglages = Some(
+                            s.dossier
+                                .as_ref()
+                                .map(|d| d.display().to_string())
+                                .unwrap_or_default(),
+                        );
+                    }
                 });
+                ui.add_space(6.0);
+                // the overall bar; its legend (done, feasible now, not yet) in its empty part, else under it
+                let r = barre_double(ui, total, total_possible, n, 22.0);
+                legende_barre(
+                    ui,
+                    r,
+                    r.left() + r.width() * (total + total_possible) as f32 / n as f32,
+                    &[
+                        (
+                            theme::profil(),
+                            format!("{} {} ({} %)", total, t("faits", "done"), total * 100 / n),
+                        ),
+                        (
+                            theme::MOUTARDE,
+                            format!(
+                                "{} {}",
+                                total_possible,
+                                t("possibles maintenant", "feasible now")
+                            ),
+                        ),
+                        (
+                            theme::FILET,
+                            format!(
+                                "{} {} · {} {}",
+                                n - total - total_possible,
+                                t("pas encore", "not yet"),
+                                n,
+                                t("en tout", "in all")
+                            ),
+                        ),
+                    ],
+                );
             });
 
         let colonne = egui::Frame::new()
@@ -387,16 +413,22 @@ impl eframe::App for Appli {
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
-                                    if ui
-                                        .add(
-                                            egui::Button::new(t("◎ Suivre", "◎ Follow"))
-                                                .selected(*suivre),
-                                        )
-                                        .on_hover_text(t(
-                                            "La liste suit la zone où est Link",
-                                            "The list follows the area Link is in",
-                                        ))
-                                        .clicked()
+                                    let r = ui.add_sized(
+                                        [92.0, 28.0],
+                                        egui::Button::new("").selected(*suivre),
+                                    );
+                                    peindre_bouton(
+                                        ui,
+                                        &r,
+                                        Marque::Rond,
+                                        t("Suivre", "Follow"),
+                                        false,
+                                    );
+                                    if r.on_hover_text(t(
+                                        "La liste suit la zone où est Link",
+                                        "The list follows the area Link is in",
+                                    ))
+                                    .clicked()
                                     {
                                         *suivre = !*suivre;
                                     }
@@ -407,7 +439,6 @@ impl eframe::App for Appli {
                         if ligne_menu(
                             ui,
                             choisie.is_none(),
-                            "",
                             t("Toutes les zones", "All areas"),
                             (total, total_possible, n),
                             false,
@@ -419,11 +450,9 @@ impl eframe::App for Appli {
                             *zone = None;
                         }
                         for z in &rangement.zones {
-                            let marque = if z.faits == z.total { "✓ " } else { "" };
                             if ligne_menu(
                                 ui,
                                 choisie.as_deref() == Some(z.cle),
-                                marque,
                                 cat.nom_lieu(z.cle),
                                 (z.faits, z.possibles, z.total),
                                 ici == Some(z.cle),
@@ -438,24 +467,58 @@ impl eframe::App for Appli {
                     });
             });
 
-        // in the centre: a dark rounded card in the green frame, like the launcher's pages
-        let cadre = egui::Frame::new().fill(theme::profil()).inner_margin(16);
+        // in the centre: a dark rounded card edged with a 2 px line in the profile colour, filling the whole height
+        let cadre = egui::Frame::new().fill(theme::PANNEAU).inner_margin(10);
         egui::CentralPanel::default_margins().frame(cadre).show(ui, |ui| {
-            egui::Frame::new().fill(theme::FOND).corner_radius(16).inner_margin(egui::Margin::symmetric(20, 12)).show(ui, |ui| {
-                ui.set_min_size(ui.available_size());
-                ui.horizontal(|ui| {
+            let haut = ui.available_height();
+            egui::Frame::new().fill(theme::FOND).stroke(egui::Stroke::new(2.0, theme::profil())).corner_radius(14).inner_margin(egui::Margin::symmetric(20, 12)).show(ui, |ui| {
+                // the frame's own margins and stroke (12 + 12 + 2 + 2) are not part of the content height
+                ui.set_min_size(egui::vec2(ui.available_width(), haut - 28.0));
+                let recherche = |ui: &mut egui::Ui, filtre: &mut String| {
                     ui.add_sized([260.0, 30.0], egui::TextEdit::singleline(filtre).hint_text(t("Chercher un objet, un lieu…", "Search an item, a place…")).align(egui::Align2::LEFT_CENTER));
-                    ui.add_space(12.0);
+                };
+                // the four buttons stay together on one line
+                let boutons = |ui: &mut egui::Ui, afficher: &mut Afficher, recompenses: &mut [bool; RECOMPENSES.len()]| {
                     for (v, nom, aide) in [
                         (Afficher::Possible, t("Possible", "Feasible"), t("Ce que la sauvegarde permet de faire maintenant, jusqu'au chapitre en cours", "What the save lets you do now, up to the current chapter")),
                         (Afficher::Reste, t("Reste", "Left"), t("Tout ce qui n'est pas fait, jusqu'au chapitre en cours", "Everything not done, up to the current chapter")),
                         (Afficher::Tout, t("Tout", "All"), t("Tout le jeu, fait compris", "The whole game, done included")),
                     ] {
-                        if ui.add_sized([84.0, 30.0], egui::Button::new(nom).selected(*afficher == v)).on_hover_text(aide).clicked() {
+                        let actif = *afficher == v;
+                        let r = ui.add_sized([96.0, 30.0], egui::Button::new("").selected(actif));
+                        peindre_bouton(ui, &r, if actif { Marque::Coche } else { Marque::Rien }, nom, false);
+                        if r.on_hover_text(aide).clicked() {
                             *afficher = v;
                         }
                     }
-                });
+                    // the reward filter: a box per type, all ticked at start; the button says « ✓ Reward » or « Reward 6/8 »
+                    let coches = recompenses.iter().filter(|&&c| c).count();
+                    let (marque, texte) = if coches == recompenses.len() {
+                        (Marque::Coche, t("Récompense", "Reward").to_string())
+                    } else {
+                        (Marque::Rien, format!("{} {coches}/{}", t("Récompense", "Reward"), recompenses.len()))
+                    };
+                    let (bouton, _) = egui::containers::menu::MenuButton::from_button(egui::Button::new("").min_size(egui::vec2(130.0, 30.0)))
+                        .config(egui::containers::menu::MenuConfig::new().close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside))
+                        .ui(ui, |ui| {
+                            for (k, (_, fr, en)) in RECOMPENSES.iter().enumerate() {
+                                case_a_cocher(ui, &mut recompenses[k], t(fr, en));
+                            }
+                        });
+                    peindre_bouton(ui, &bouton, marque, &texte, true);
+                    bouton.on_hover_text(t("Ne lister que certains types de récompense", "List only some reward types"));
+                };
+                // 260 (search) + 3 x 96 + 130 (buttons) + the gaps: when there is no room, the search goes on its own line above
+                if ui.available_width() >= 260.0 + 96.0 * 3.0 + 130.0 + 5.0 * 8.0 {
+                    ui.horizontal(|ui| {
+                        recherche(ui, filtre);
+                        ui.add_space(12.0);
+                        boutons(ui, afficher, recompenses);
+                    });
+                } else {
+                    recherche(ui, filtre);
+                    ui.horizontal(|ui| boutons(ui, afficher, recompenses));
+                }
                 if *edition && !info.is_empty() {
                     ui.add_space(4.0);
                     ui.label(RichText::new(info.as_str()).color(theme::MOUTARDE));
@@ -484,7 +547,7 @@ impl eframe::App for Appli {
                             let mut job = egui::text::LayoutJob::default();
                             job.append(nom, 0.0, egui::TextFormat::simple(theme::titre(18.0), theme::CREME));
                             if ici_la {
-                                job.append(&format!("  ● {}", t("ici", "here")), 0.0, egui::TextFormat::simple(theme::fort(14.0), theme::MOUTARDE));
+                                job.append(&format!("  {}", t("ici", "here")), 0.0, egui::TextFormat::simple(theme::fort(14.0), theme::MOUTARDE));
                             }
                             ui.label(job);
                             if !compte.is_empty() {
@@ -584,17 +647,25 @@ fn retenir_place(ctx: &egui::Context, fenetre: &mut String, bouge: &mut Option<I
 }
 
 /// The « Settings » button, with a drawn gear (the fonts' ⚙ is a colour emoji, badly aligned).
-fn bouton_reglages(ui: &mut egui::Ui) -> egui::Response {
-    // room for the gear: spaces before the word (the button keeps its usual size and hover)
-    let r = ui.add(
-        egui::Button::new(RichText::new(format!(
-            "      {}",
-            t("Réglages", "Settings")
-        )))
-        .min_size(egui::vec2(0.0, 32.0)),
-    );
-    // gear: a ring and eight teeth, left of the text, in the text colour
-    let c = egui::pos2(r.rect.left() + 23.0, r.rect.center().y);
+fn bouton_reglages(ui: &mut egui::Ui, avec_texte: bool) -> egui::Response {
+    // the gear alone (header), or with the word after it (the waiting screen): room for it, spaces before the word
+    let r = if avec_texte {
+        ui.add(
+            egui::Button::new(RichText::new(format!(
+                "      {}",
+                t("Réglages", "Settings")
+            )))
+            .min_size(egui::vec2(0.0, 32.0)),
+        )
+    } else {
+        ui.add(egui::Button::new("").min_size(egui::vec2(34.0, 30.0)))
+    };
+    // gear: a ring and eight teeth, left of the text (or centred), in the text colour
+    let c = if avec_texte {
+        egui::pos2(r.rect.left() + 23.0, r.rect.center().y)
+    } else {
+        r.rect.center()
+    };
     let p = ui.painter();
     let trait_ = egui::Stroke::new(2.0, theme::CREME);
     for k in 0..8 {
@@ -766,14 +837,21 @@ fn fenetre_reglages(
 }
 
 /// A double progress bar: in front, what is done (profile colour, sage when all is done); behind,
-/// longer, what is done or feasible now (sand); the rest of the track, what is not feasible yet.
-fn barre_double(ui: &mut egui::Ui, faits: usize, faisables: usize, total: usize, hauteur: f32) {
+/// longer, what is done or feasible now (mustard, like the dots); the rest of the track, what is not feasible yet.
+/// Returns its rectangle.
+fn barre_double(
+    ui: &mut egui::Ui,
+    faits: usize,
+    faisables: usize,
+    total: usize,
+    hauteur: f32,
+) -> egui::Rect {
     let (r, _) = ui.allocate_exact_size(
         egui::vec2(ui.available_width(), hauteur),
         egui::Sense::hover(),
     );
     let p = ui.painter();
-    let arrondi = hauteur / 2.0;
+    let arrondi = (hauteur / 2.0).min(6.0);
     let part = |n: usize| {
         egui::Rect::from_min_size(
             r.min,
@@ -782,11 +860,7 @@ fn barre_double(ui: &mut egui::Ui, faits: usize, faisables: usize, total: usize,
     };
     p.rect_filled(r, arrondi, theme::PUITS);
     if faisables > 0 {
-        p.rect_filled(
-            part(faits + faisables),
-            arrondi,
-            theme::SABLE.gamma_multiply(0.55),
-        );
+        p.rect_filled(part(faits + faisables), arrondi, theme::MOUTARDE);
     }
     if faits > 0 {
         p.rect_filled(
@@ -799,22 +873,174 @@ fn barre_double(ui: &mut egui::Ui, faits: usize, faisables: usize, total: usize,
             },
         );
     }
+    r
 }
 
-/// A line of the left column, like the launcher's settings menu: brown background and amber dot when it is
-/// chosen, the counts on the right (done/total, then +feasible in sand), and, when `barre`, a thin double bar below.
-/// `part` = done, feasible not done yet, total; `ici`: Link is in this area.
+/// The legend of a bar: a swatch and a text per item. Right-aligned in the empty part of the bar (after `fin_utile`, the x
+/// where its colours stop) when it fits there, else on a line under the bar, so it never lies across two colours.
+fn legende_barre(ui: &mut egui::Ui, r: egui::Rect, fin_utile: f32, items: &[(Color32, String)]) {
+    let police = egui::FontId::proportional(13.0);
+    let galleys: Vec<_> = items
+        .iter()
+        .map(|(_, t)| {
+            ui.painter()
+                .layout_no_wrap(t.clone(), police.clone(), theme::CREME)
+        })
+        .collect();
+    let (pastille, ecart, marge) = (9.0, 22.0, 10.0);
+    let largeur: f32 = galleys
+        .iter()
+        .map(|g| pastille + 5.0 + g.size().x)
+        .sum::<f32>()
+        + ecart * (items.len() as f32 - 1.0);
+    if r.right() - marge - largeur < fin_utile + marge {
+        // not enough room in the empty part: one line under the bar
+        ui.horizontal(|ui| {
+            for (c, texte) in items {
+                ui.label(RichText::new("■").size(12.0).color(*c));
+                ui.label(RichText::new(texte.as_str()).size(13.0));
+                ui.add_space(10.0);
+            }
+        });
+        return;
+    }
+    let (mut x, cy) = (r.right() - marge - largeur, r.center().y);
+    let p = ui.painter();
+    for ((c, _), g) in items.iter().zip(galleys) {
+        p.rect_filled(
+            egui::Rect::from_center_size(
+                egui::pos2(x + pastille / 2.0, cy),
+                egui::vec2(pastille, pastille),
+            ),
+            2.0,
+            *c,
+        );
+        x += pastille + 5.0;
+        let w = g.size().x;
+        p.galley(egui::pos2(x, cy - g.size().y / 2.0), g, theme::CREME);
+        x += w + ecart;
+    }
+}
+
+/// A check box drawn the same whether ticked or not: a rounded square (with a tick inside when ticked) and the text, on the
+/// height of the line. The whole row is clickable.
+fn case_a_cocher(ui: &mut egui::Ui, coche: &mut bool, texte: &str) {
+    let g = ui.painter().layout_no_wrap(
+        texte.to_owned(),
+        egui::FontId::proportional(15.0),
+        theme::CREME,
+    );
+    let (r, mut reponse) = ui.allocate_exact_size(
+        egui::vec2(18.0 + 8.0 + g.size().x, 24.0),
+        egui::Sense::click(),
+    );
+    if reponse.clicked() {
+        *coche = !*coche;
+        reponse.mark_changed();
+    }
+    let p = ui.painter();
+    if reponse.hovered() {
+        p.rect_filled(r.expand2(egui::vec2(4.0, 0.0)), 4.0, theme::CHOISI);
+    }
+    let c = egui::pos2(r.left() + 9.0, r.center().y);
+    let boite = egui::Rect::from_center_size(c, egui::vec2(16.0, 16.0));
+    p.rect_stroke(
+        boite,
+        3.0,
+        egui::Stroke::new(1.5, theme::CONTOUR_BOUTON),
+        egui::StrokeKind::Inside,
+    );
+    if *coche {
+        p.add(egui::Shape::line(
+            vec![
+                c + egui::vec2(-4.0, 0.5),
+                c + egui::vec2(-1.2, 3.5),
+                c + egui::vec2(4.5, -3.5),
+            ],
+            egui::Stroke::new(2.0, theme::MOUTARDE),
+        ));
+    }
+    p.galley(
+        egui::pos2(r.left() + 26.0, r.center().y - g.size().y / 2.0),
+        g,
+        theme::CREME,
+    );
+}
+
+/// What a button shows before its text.
+enum Marque {
+    Rien,
+    Coche,
+    Rond,
+}
+
+/// Paints, centred in a button's rectangle and on its height: an optional mark (drawn, not a font glyph), the text and an
+/// optional arrow, as one group.
+fn peindre_bouton(ui: &egui::Ui, r: &egui::Response, marque: Marque, texte: &str, fleche: bool) {
+    let p = ui.painter();
+    let g = p.layout_no_wrap(
+        texte.to_owned(),
+        egui::FontId::proportional(15.0),
+        theme::CREME,
+    );
+    let m = match &marque {
+        Marque::Rien => 0.0,
+        Marque::Coche | Marque::Rond => 12.0,
+    };
+    let avant = if m > 0.0 { m + 6.0 } else { 0.0 };
+    let apres = if fleche { 7.0 + 8.0 } else { 0.0 };
+    let mut x = r.rect.center().x - (avant + g.size().x + apres) / 2.0;
+    let cy = r.rect.center().y;
+    let trait_ = egui::Stroke::new(2.0, theme::CREME);
+    match marque {
+        Marque::Rien => {}
+        Marque::Coche => {
+            let c = egui::pos2(x + 6.0, cy);
+            p.add(egui::Shape::line(
+                vec![
+                    c + egui::vec2(-5.0, 0.5),
+                    c + egui::vec2(-1.5, 4.0),
+                    c + egui::vec2(5.5, -4.0),
+                ],
+                trait_,
+            ));
+        }
+        Marque::Rond => {
+            let c = egui::pos2(x + 6.0, cy);
+            p.circle_stroke(c, 5.5, egui::Stroke::new(1.6, theme::CREME));
+            p.circle_filled(c, 2.0, theme::CREME);
+        }
+    }
+    x += avant;
+    let w = g.size().x;
+    p.galley(egui::pos2(x, cy - g.size().y / 2.0), g, theme::CREME);
+    if fleche {
+        let c = egui::pos2(x + w + 7.0 + 4.0, cy);
+        p.add(egui::Shape::convex_polygon(
+            vec![
+                c + egui::vec2(-4.0, -2.0),
+                c + egui::vec2(4.0, -2.0),
+                c + egui::vec2(0.0, 3.0),
+            ],
+            theme::CREME,
+            egui::Stroke::NONE,
+        ));
+    }
+}
+
+/// A line of the left column, like the launcher's settings menu: brown background when it is chosen, the counts on
+/// the right (done/total, then +feasible in mustard), and, when `barre`, a thin double bar below. One mark at most after
+/// the title: ✓ when everything is done, else « here » when Link is in this area. `part` = done, feasible not done yet, total.
 fn ligne_menu(
     ui: &mut egui::Ui,
     choisi: bool,
-    marque: &str,
     titre: &str,
     part: (usize, usize, usize),
     ici: bool,
     barre: bool,
 ) -> egui::Response {
     let (faits, possibles, total) = part;
-    let fini = faits == total;
+    let fini = faits == total && total > 0;
     let fond = if choisi {
         theme::CHOISI
     } else {
@@ -827,15 +1053,10 @@ fn ligne_menu(
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
-                ui.label(RichText::new("●").size(8.0).color(if choisi {
-                    theme::MOUTARDE
-                } else {
-                    theme::FILET
-                }));
                 // the counts first, on the right; the title takes the rest of the room and is cut (« … ») if too long
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if possibles > 0 {
-                        ui.label(RichText::new(format!("+{possibles}")).color(theme::SABLE));
+                        ui.label(RichText::new(format!("+{possibles}")).color(theme::MOUTARDE));
                     }
                     ui.label(RichText::new(format!("{faits}/{total}")).color(if fini {
                         theme::SAUGE
@@ -846,13 +1067,22 @@ fn ligne_menu(
                     ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                         let mut job = egui::text::LayoutJob::default();
                         job.append(
-                            &format!("{marque}{titre}"),
+                            titre,
                             0.0,
-                            egui::TextFormat::simple(theme::fort(15.0), theme::CREME),
+                            egui::TextFormat::simple(
+                                theme::fort(15.0),
+                                if fini { theme::SAUGE } else { theme::CREME },
+                            ),
                         );
-                        if ici {
+                        if fini {
                             job.append(
-                                &format!("  ● {}", t("ici", "here")),
+                                "  ✓",
+                                0.0,
+                                egui::TextFormat::simple(theme::fort(13.0), theme::SAUGE),
+                            );
+                        } else if ici {
+                            job.append(
+                                &format!("  {}", t("ici", "here")),
                                 0.0,
                                 egui::TextFormat::simple(theme::fort(13.0), theme::MOUTARDE),
                             );
@@ -874,7 +1104,7 @@ fn ligne_menu(
     .on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
-/// One line of the list: the mark (done ✓, feasible ●, not yet ○), the name, and under it ONE line of text (what is
+/// One line of the list: the mark (done ✓, feasible ●, not yet a padlock), the name, and under it ONE line of text (what is
 /// missing, what it gives, the detail) cut with « … »; opened (`ouvert`), the text wraps in full.
 /// Returns (the line was clicked, the click was on the mark of a line that can be ticked in the save).
 #[allow(clippy::too_many_arguments)]
@@ -890,11 +1120,10 @@ fn ligne_objet(
 ) -> (bool, bool) {
     let (puce, couleur) = if fait {
         ("✓", theme::SAUGE)
-    } else if possible {
-        ("●", theme::MOUTARDE)
     } else {
-        ("○", theme::FILET)
+        ("●", theme::MOUTARDE)
     };
+    let verrou = !fait && !possible;
     // every other line on a lighter ground (like the rows of a spreadsheet)
     let carte = egui::Frame::new()
         .fill(if rang % 2 == 1 {
@@ -908,13 +1137,20 @@ fn ligne_objet(
     let r = carte.show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.horizontal(|ui| {
-            marque = ui
-                .add_sized(
+            marque = if verrou {
+                let (r, _) = ui.allocate_exact_size(egui::vec2(16.0, 20.0), egui::Sense::hover());
+                cadenas(ui.painter(), r.center(), theme::DISCRET);
+                r
+            } else {
+                ui.add_sized(
                     [16.0, 20.0],
                     egui::Label::new(RichText::new(puce).size(12.0).color(couleur)),
                 )
-                .rect;
+                .rect
+            };
             ui.vertical(|ui| {
+                // the text stays readable on a wide window: 760 px at most
+                ui.set_max_width(ui.available_width().min(760.0));
                 let nom = egui::Label::new(RichText::new(x.nom()).font(theme::fort(15.0)).color(
                     if fait {
                         theme::SAUGE
@@ -983,6 +1219,31 @@ fn ligne_objet(
         ));
     }
     (reponse.clicked(), sur_marque)
+}
+
+/// A small padlock centred on `c`: a shackle (an arch) over a rounded body.
+fn cadenas(p: &egui::Painter, c: egui::Pos2, couleur: Color32) {
+    let trait_ = egui::Stroke::new(1.5, couleur);
+    let anse: Vec<egui::Pos2> = (0..=8)
+        .map(|k| {
+            let a = std::f32::consts::PI * (1.0 + k as f32 / 8.0);
+            egui::pos2(c.x + 3.2 * a.cos(), c.y - 1.5 + 3.2 * a.sin())
+        })
+        .collect();
+    p.add(egui::Shape::line(anse, trait_));
+    p.line_segment(
+        [egui::pos2(c.x - 3.2, c.y - 1.5), egui::pos2(c.x - 3.2, c.y)],
+        trait_,
+    );
+    p.line_segment(
+        [egui::pos2(c.x + 3.2, c.y - 1.5), egui::pos2(c.x + 3.2, c.y)],
+        trait_,
+    );
+    p.rect_filled(
+        egui::Rect::from_center_size(c + egui::vec2(0.0, 2.5), egui::vec2(10.0, 7.5)),
+        2.0,
+        couleur,
+    );
 }
 
 /// Run as an AppImage ($APPIMAGE: the file's path), the window's icon on Wayland comes from a menu entry matching its
@@ -1071,6 +1332,7 @@ fn main() -> eframe::Result {
         edition: lire_reglage("edition").is_some_and(|v| v == "1"),
         a_cocher: None,
         info: String::new(),
+        recompenses: [true; RECOMPENSES.len()],
     };
     // after an update, the previous files go; then one look at GitHub, in the background (a failure says nothing)
     lenses_of_truth::maj::nettoyer();
