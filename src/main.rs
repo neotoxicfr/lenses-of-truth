@@ -546,10 +546,10 @@ impl eframe::App for Appli {
                         ui.horizontal(|ui| {
                             let mut job = egui::text::LayoutJob::default();
                             job.append(nom, 0.0, egui::TextFormat::simple(theme::titre(18.0), theme::CREME));
-                            if ici_la {
-                                job.append(&format!("  {}", t("ici", "here")), 0.0, egui::TextFormat::simple(theme::fort(14.0), theme::MOUTARDE));
-                            }
                             ui.label(job);
+                            if ici_la {
+                                tete(ui, theme::MOUTARDE, 16.0).on_hover_text(t("Link est ici", "Link is here"));
+                            }
                             if !compte.is_empty() {
                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                     ui.label(RichText::new(compte).size(14.0).color(theme::ATTENUE));
@@ -839,6 +839,30 @@ fn fenetre_reglages(
 /// A double progress bar: in front, what is done (profile colour, sage when all is done); behind,
 /// longer, what is done or feasible now (mustard, like the dots); the rest of the track, what is not feasible yet.
 /// Returns its rectangle.
+/// The mark of the area Link is in: a head and shoulders, drawn in `couleur`, `h` px high (no font has one Inter and
+/// egui's fallbacks share).
+fn tete(ui: &mut egui::Ui, couleur: Color32, h: f32) -> egui::Response {
+    let (rect, r) = ui.allocate_exact_size(egui::vec2(h * 0.9, h), egui::Sense::hover());
+    let p = ui.painter();
+    let c = rect.center();
+    p.circle_filled(egui::pos2(c.x, rect.top() + h * 0.3), h * 0.24, couleur);
+    let epaules = egui::Rect::from_min_max(
+        egui::pos2(c.x - h * 0.42, rect.top() + h * 0.6),
+        egui::pos2(c.x + h * 0.42, rect.bottom()),
+    );
+    p.rect_filled(
+        epaules,
+        egui::CornerRadius {
+            nw: (h * 0.4) as u8,
+            ne: (h * 0.4) as u8,
+            sw: 1,
+            se: 1,
+        },
+        couleur,
+    );
+    r
+}
+
 fn barre_double(
     ui: &mut egui::Ui,
     faits: usize,
@@ -1065,6 +1089,13 @@ fn ligne_menu(
                     }));
                     ui.add_space(6.0);
                     ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        // (the head's room on every row, so the names stay aligned)
+                        if ici && !fini {
+                            tete(ui, theme::MOUTARDE, 14.0)
+                                .on_hover_text(t("Link est ici", "Link is here"));
+                        } else {
+                            ui.add_space(14.0 * 0.9 + ui.spacing().item_spacing.x);
+                        }
                         let mut job = egui::text::LayoutJob::default();
                         job.append(
                             titre,
@@ -1079,12 +1110,6 @@ fn ligne_menu(
                                 "  ✓",
                                 0.0,
                                 egui::TextFormat::simple(theme::fort(13.0), theme::SAUGE),
-                            );
-                        } else if ici {
-                            job.append(
-                                &format!("  {}", t("ici", "here")),
-                                0.0,
-                                egui::TextFormat::simple(theme::fort(13.0), theme::MOUTARDE),
                             );
                         }
                         ui.add(egui::Label::new(job).truncate());
