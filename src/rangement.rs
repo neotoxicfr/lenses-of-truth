@@ -1,0 +1,389 @@
+//! How the window files the catalogue: the next story steps first, then one group per area (the area Link is in first),
+//! filtered by « Possible / Reste / Tout ». Pure logic, no drawing (same rules as the Longshot launcher's Progress page).
+
+use crate::{Catalogue, Element};
+
+/// What the list shows: what can be done now, what is left up to the current chapter, or the whole game.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Afficher {
+    Possible,
+    Reste,
+    Tout,
+}
+
+/// One area: its counters (over the lines in scope) and the catalogue indexes of the lines to show, in display order.
+pub struct Zone<'a> {
+    pub cle: &'a str,
+    pub faits: usize,
+    pub possibles: usize,
+    pub total: usize,
+    pub lignes: Vec<usize>,
+}
+
+pub struct Rangement<'a> {
+    /// At most `HISTOIRE_MAX` story lines not done yet, the feasible ones first.
+    pub histoire: Vec<usize>,
+    /// Every area with a line in scope: Link's first, then those with something possible, then in story order.
+    pub zones: Vec<Zone<'a>>,
+}
+
+pub const HISTOIRE_MAX: usize = 2;
+
+/// The areas in the order the story leads to them (an unknown area goes last).
+const ORDRE_ZONES: &[&str] = &[
+    "KokiriForest",
+    "InsideTheDekuTree",
+    "LostWood",
+    "SacredForestMeadow",
+    "HyruleField",
+    "LonLonRanch",
+    "Market",
+    "HyruleCastle",
+    "KakarikoVillage",
+    "Graveyard",
+    "DeathMountainTrail",
+    "GoronCity",
+    "DodongoCavern",
+    "DeathMountainCrater",
+    "ZoraRiver",
+    "ZoraDomain",
+    "ZoraFountain",
+    "InsideJabuJabuBelly",
+    "LakeHylia",
+    "TimeTemple",
+    "ForestTemple",
+    "BossRush",
+    "FireTemple",
+    "IceCavern",
+    "WaterTemple",
+    "BottomOfTheWell",
+    "ShadowTemple",
+    "GerudoValley",
+    "GerudoFortress",
+    "GerudoTrainingGround",
+    "HountedWasteland",
+    "DesertColossus",
+    "SpiritTemple",
+    "GanonCastle",
+    "InsideGanonCastle",
+];
+
+/// Files the catalogue. `faits`: done; `possibles`: not done and feasible (one per catalogue line); `en_cours`: the
+/// current chapter (lines of a later one are out of scope unless `Tout`); `ici`: the area Link is in.
+pub fn ranger<'a>(
+    cat: &'a Catalogue,
+    faits: &[bool],
+    possibles: &[bool],
+    en_cours: usize,
+    ici: Option<&str>,
+    afficher: Afficher,
+    cherche: &str,
+) -> Rangement<'a> {
+    let cherche = cherche.to_lowercase();
+    let dans_la_portee = |x: &Element| afficher == Afficher::Tout || x.chapitre <= en_cours;
+    let montre = |i: usize| match afficher {
+        Afficher::Tout => true,
+        Afficher::Reste => !faits[i],
+        Afficher::Possible => possibles[i],
+    };
+    let trouve = |x: &Element| {
+        cherche.is_empty()
+            || [x.nom(), x.parties()[2], cat.nom_lieu(&x.zone)]
+                .iter()
+                .any(|t| t.to_lowercase().contains(&cherche))
+    };
+    let mut histoire: Vec<usize> = (0..cat.elements.len())
+        .filter(|&i| {
+            let x = &cat.elements[i];
+            x.lieu == "Story" && dans_la_portee(x) && !faits[i] && trouve(x)
+        })
+        .collect();
+    histoire.sort_by_key(|&i| (!possibles[i], cat.elements[i].chapitre));
+    histoire.truncate(HISTOIRE_MAX);
+
+    let mut zones: Vec<Zone> = vec![];
+    for (i, x) in cat.elements.iter().enumerate() {
+        if x.lieu == "Story" || !dans_la_portee(x) {
+            continue;
+        }
+        let k = match zones.iter().position(|z| z.cle == x.zone) {
+            Some(k) => k,
+            None => {
+                zones.push(Zone {
+                    cle: &x.zone,
+                    faits: 0,
+                    possibles: 0,
+                    total: 0,
+                    lignes: vec![],
+                });
+                zones.len() - 1
+            }
+        };
+        let z = &mut zones[k];
+        z.faits += faits[i] as usize;
+        z.possibles += possibles[i] as usize;
+        z.total += 1;
+        if montre(i) && trouve(x) {
+            z.lignes.push(i);
+        }
+    }
+    for z in &mut zones {
+        // by kind, then done or feasible first, then chapter (a stable sort: catalogue order after that)
+        z.lignes.sort_by_key(|&i| {
+            let x = &cat.elements[i];
+            (x.rang_genre(), !(faits[i] || possibles[i]), x.chapitre)
+        });
+    }
+    zones.sort_by_key(|z| {
+        (
+            Some(z.cle) != ici,
+            z.possibles == 0,
+            ORDRE_ZONES
+                .iter()
+                .position(|k| *k == z.cle)
+                .unwrap_or(usize::MAX),
+        )
+    });
+    Rangement { histoire, zones }
+}
+
+/// What a line says under its name (one line of text): what is missing when it cannot be done yet, what it gives when
+/// its name does not already say it, then the detail.
+pub struct Sous<'a> {
+    pub manque: Option<&'a str>,
+    pub donne: Option<&'a str>,
+    pub detail: &'a str,
+}
+
+pub fn sous_texte(x: &Element, fait: bool, possible: bool) -> Sous<'_> {
+    let [recompense, conditions, detail] = x.parties();
+    // the kinds whose name already says what they give
+    let nomme = matches!(
+        x.genre.as_str(),
+        "coeur" | "skulltula" | "fee" | "haricot" | "spectre"
+    );
+    let redondante = nomme || x.nom().to_lowercase().contains(&recompense.to_lowercase());
+    Sous {
+        manque: (!fait && !possible && !conditions.is_empty()).then_some(conditions),
+        donne: (!recompense.is_empty() && !redondante).then_some(recompense),
+        detail,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::lire_catalogue;
+
+    // chapter, place, name, note (reward║conditions║detail), test, requirement, name EN, note EN, area, kind
+    fn cat() -> Catalogue {
+        let l = |c: u32, lieu: &str, nom: &str, note: &str, req: &str, zone: &str, genre: &str| {
+            format!("{c}\t{lieu}\t{nom}\t{note}\tbool 1 0\t{req}\t\t\t{zone}\t{genre}\n")
+        };
+        let mut t = String::from(
+            "#chapter\t0\tUn\tOne\n#chapter\t1\tDeux\tTwo\n#chapter\t2\tTrois\tThree\n",
+        );
+        t += &l(0, "Story", "S0a", "║║s0a", "", "KokiriForest", "story"); // 0
+        t += &l(0, "Story", "S0b", "║║s0b", "", "KokiriForest", "story"); // 1
+        t += &l(1, "Story", "S1a", "║║s1a", "", "HyruleField", "story"); // 2
+        t += &l(2, "Story", "S2", "║║s2", "", "Market", "story"); // 3
+        t += &l(
+            0,
+            "KokiriForest",
+            "Coffre forêt",
+            "║║c",
+            "",
+            "KokiriForest",
+            "chest",
+        ); // 4
+        t += &l(
+            0,
+            "KokiriForest",
+            "Fait forêt",
+            "║║c",
+            "",
+            "KokiriForest",
+            "chest",
+        ); // 5
+        t += &l(
+            0,
+            "KokiriForest",
+            "Quête forêt",
+            "║║q",
+            "",
+            "KokiriForest",
+            "quest",
+        ); // 6
+        t += &l(
+            1,
+            "HyruleField",
+            "Champ pas encore",
+            "║il faut X║c",
+            "",
+            "HyruleField",
+            "chest",
+        ); // 7
+        t += &l(
+            1,
+            "HyruleField",
+            "Champ possible",
+            "║║c",
+            "",
+            "HyruleField",
+            "chest",
+        ); // 8
+        t += &l(2, "Market", "Marché futur", "║║c", "", "Market", "chest"); // 9
+        t += &l(
+            0,
+            "LostWood",
+            "Bois pas encore",
+            "║║c",
+            "",
+            "LostWood",
+            "chest",
+        ); // 10
+        lire_catalogue(&t, "test").unwrap()
+    }
+
+    // chapter 1 is the current one; done: 0 and 5; not feasible yet: 7 and 10; everything else is possible
+    fn etat(c: &Catalogue) -> (Vec<bool>, Vec<bool>) {
+        let faits: Vec<bool> = (0..c.elements.len()).map(|i| i == 0 || i == 5).collect();
+        let possibles = (0..c.elements.len())
+            .map(|i| !faits[i] && ![7, 10].contains(&i))
+            .collect();
+        (faits, possibles)
+    }
+
+    fn lancer<'a>(c: &'a Catalogue, ici: Option<&str>, a: Afficher, q: &str) -> Rangement<'a> {
+        let (f, p) = etat(c);
+        ranger(c, &f, &p, 1, ici, a, q)
+    }
+    fn cles<'a>(r: &Rangement<'a>) -> Vec<&'a str> {
+        r.zones.iter().map(|z| z.cle).collect()
+    }
+    fn lignes(r: &Rangement, cle: &str) -> Vec<usize> {
+        r.zones
+            .iter()
+            .find(|z| z.cle == cle)
+            .unwrap()
+            .lignes
+            .clone()
+    }
+
+    #[test]
+    fn possible_cache_le_fait_le_pas_encore_et_les_chapitres_suivants() {
+        let c = cat();
+        let r = lancer(&c, None, Afficher::Possible, "");
+        assert_eq!(lignes(&r, "KokiriForest"), vec![6, 4]);
+        assert_eq!(lignes(&r, "HyruleField"), vec![8]);
+        assert!(lignes(&r, "LostWood").is_empty());
+        // the area of a later chapter is out of scope: not listed at all
+        assert!(!cles(&r).contains(&"Market"));
+    }
+
+    #[test]
+    fn reste_garde_le_pas_encore_faisable_et_cache_le_fait() {
+        let c = cat();
+        let r = lancer(&c, None, Afficher::Reste, "");
+        assert_eq!(lignes(&r, "HyruleField"), vec![8, 7]);
+        assert_eq!(lignes(&r, "LostWood"), vec![10]);
+        assert_eq!(lignes(&r, "KokiriForest"), vec![6, 4]);
+        assert!(!cles(&r).contains(&"Market"));
+    }
+
+    #[test]
+    fn tout_montre_le_jeu_entier_fait_compris() {
+        let c = cat();
+        let r = lancer(&c, None, Afficher::Tout, "");
+        // kinds in their order (quest before chest), done or feasible first inside a kind
+        assert_eq!(lignes(&r, "KokiriForest"), vec![6, 4, 5]);
+        assert_eq!(lignes(&r, "Market"), vec![9]);
+        assert_eq!(lignes(&r, "HyruleField"), vec![8, 7]);
+        let z = r.zones.iter().find(|z| z.cle == "KokiriForest").unwrap();
+        assert_eq!((z.faits, z.possibles, z.total), (1, 2, 3));
+    }
+
+    #[test]
+    fn la_zone_de_link_d_abord_puis_les_possibles_puis_l_histoire() {
+        let c = cat();
+        // nobody there: Kokiri and Hyrule (something possible, story order), then Lost Wood (nothing possible)
+        assert_eq!(
+            cles(&lancer(&c, None, Afficher::Possible, "")),
+            ["KokiriForest", "HyruleField", "LostWood"]
+        );
+        // Link in the Lost Wood, which has nothing possible: it still comes first
+        assert_eq!(
+            cles(&lancer(&c, Some("LostWood"), Afficher::Possible, "")),
+            ["LostWood", "KokiriForest", "HyruleField"]
+        );
+        assert_eq!(
+            cles(&lancer(&c, Some("HyruleField"), Afficher::Tout, ""))[0],
+            "HyruleField"
+        );
+    }
+
+    #[test]
+    fn l_histoire_en_tete_deux_lignes_les_faisables_d_abord_et_hors_des_zones() {
+        let c = cat();
+        let r = lancer(&c, None, Afficher::Possible, "");
+        // S0a is done; S0b and S1a are not and in scope; S2 is a later chapter
+        assert_eq!(r.histoire, vec![1, 2]);
+        assert!(
+            r.zones
+                .iter()
+                .all(|z| z.lignes.iter().all(|&i| c.elements[i].lieu != "Story"))
+        );
+        // a feasible one goes first, and only two are kept
+        let (f, mut p) = etat(&c);
+        p[1] = false;
+        p[3] = true;
+        let r = ranger(&c, &f, &p, 2, None, Afficher::Possible, "");
+        assert_eq!(r.histoire, vec![2, 3]);
+    }
+
+    #[test]
+    fn la_recherche_porte_sur_le_nom_le_detail_et_le_nom_de_zone() {
+        let c = cat();
+        let r = lancer(&c, None, Afficher::Tout, "quête");
+        assert_eq!(
+            r.zones
+                .iter()
+                .flat_map(|z| z.lignes.clone())
+                .collect::<Vec<_>>(),
+            vec![6]
+        );
+        let r = lancer(&c, None, Afficher::Tout, "s1a"); // the detail of a story line
+        assert_eq!(r.histoire, vec![2]);
+        let mut c2 = cat();
+        c2.lieux.insert("LostWood".into(), "Bois Perdus".into());
+        let r = lancer(&c2, None, Afficher::Tout, "perdus");
+        assert_eq!(
+            r.zones
+                .iter()
+                .flat_map(|z| z.lignes.clone())
+                .collect::<Vec<_>>(),
+            vec![10]
+        );
+    }
+
+    #[test]
+    fn il_manque_pour_le_pas_encore_faisable_et_recompense_masquee_si_redondante() {
+        let mut c = cat();
+        let s = sous_texte(&c.elements[7], false, false);
+        assert_eq!(
+            (s.manque, s.donne, s.detail),
+            (Some("il faut X"), None, "c")
+        );
+        // feasible, or done: nothing missing
+        assert!(sous_texte(&c.elements[7], false, true).manque.is_none());
+        assert!(sous_texte(&c.elements[7], true, false).manque.is_none());
+        // a reward is shown unless the name already says it (case ignored) or the kind says it
+        c.elements[8].note = "Épée║║d".into();
+        assert_eq!(sous_texte(&c.elements[8], false, true).donne, Some("Épée"));
+        c.elements[8].libelle = "Coffre de l'épée".into();
+        assert_eq!(sous_texte(&c.elements[8], false, true).donne, None);
+        c.elements[8].libelle = "Autre".into();
+        c.elements[8].genre = "coeur".into();
+        assert_eq!(sous_texte(&c.elements[8], false, true).donne, None);
+    }
+}
