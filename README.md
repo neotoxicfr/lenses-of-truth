@@ -112,8 +112,8 @@ single print, `--lignes N` for a longer list).
 **Can it break my save?** Not as it comes: it only reads `progress.sav` and `caption.sav` and keeps working while the
 game writes. *Change the save* writes them only when you ask, with the game closed, after keeping a copy.
 
-**Does it spoil the game?** It names every item left and how to get it, as a walkthrough would. The story steps
-show up chapter by chapter, and you choose what to look at.
+**Does it spoil the game?** It names every item left and how to get it, as a walkthrough would. *Feasible* and *Left*
+stop at the story's current chapter: what comes later shows only when you pick *All*.
 
 **Where do the requirements come from?** From the game's own data: what each place holds, what each event gives and
 asks for. Each of the 439 items was checked this way, and what was seen in game comes first. What the data cannot
@@ -173,6 +173,7 @@ catalogue.tsv ─────┴──────────► what is feasib
 | Path | |
 |---|---|
 | `src/lib.rs` | Save and catalogue reading, done and feasible checks, settings |
+| `src/rangement.rs` | The list: the story first, then area by area; Feasible, Left or All; each line's text |
 | `src/main.rs` | The window |
 | `src/theme.rs` | Longshot launcher look |
 | `src/bin/lenses-of-truth-console.rs` | Text version |
