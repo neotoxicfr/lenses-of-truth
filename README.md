@@ -14,7 +14,7 @@ and what you can do right now.**
 ![Read only by default](https://img.shields.io/badge/saves-read%20only%20by%20default-7f9d53)
 [![License](https://img.shields.io/badge/license-MIT-56643a)](LICENSE)
 
-<img src="docs/screenshot.png" width="860" alt="The Lenses of Truth window: progress bars at the top, chapters on the left, the items left in the current chapter on the right">
+<img src="docs/screenshot.png" width="860" alt="The Lenses of Truth window: progress bars at the top, areas on the left, what you can do now on the right">
 
 **[Download](#download)** · **[Getting started](#getting-started)** · **[Using it](#using-it)** · **[FAQ](#faq)** · **[Building](#building)**
 
@@ -31,10 +31,10 @@ for it.
 | | |
 |---|---|
 | 📦 **The whole 100 %** | 439 items: every chest one by one, Gold Skulltulas, Pieces of Heart and Heart Containers, Great Fairies, Big Poes, magic beans, the Skulltula House and minigame rewards, the trading sequences, the story and the side quests. |
-| ● ○ ✓ **Feasible now** | Each item checks its requirements against your save: what you can get (an item, a song, the adult age, a place reached, story progress), not what you hold right now, so a line does not hide just because you need to buy something or plant a bean first. One tick hides everything you cannot do yet. |
+| ● ○ ✓ **Feasible now** | Each item checks its requirements against your save: what you can get (an item, a song, the adult age, a place reached, story progress), not what you hold right now, so a line does not hide just because you need to buy something or plant a bean first. The default view shows only what you can do now. |
 | 🔎 **Checked against the game** | Every item, its place, requirements and reward were checked against the game's own data. What only playing can settle is listed in [docs/in-game-checks.md](docs/in-game-checks.md). |
-| 📊 **Done / feasible / total** | Double progress bars and counts such as `7/9/13`: what you have done, what you could do right now, and the total. |
-| 🧭 **By chapter or by area** | Follow the story chapter by chapter, or browse the places in the order the story leads you there, each grouped by kind (chests, Skulltulas, quests…). An option follows the area you are in. |
+| 📊 **Done / feasible / total** | Double progress bars and counts such as `7/13 +2`: what you have done out of the total, and what you could do right now. |
+| 🧭 **By area** | The next story steps come first, then one group per area (the one you are in on top, then those with something to do, then in the order the story leads there), each grouped by kind (chests, Skulltulas, quests…). A line that is not feasible yet says what is missing. |
 | ✨ **Just done** | What you picked up since the window opened, always in view, plus your hearts, magic, tokens, rupees and current location. |
 | 🌐 **English or French** | Auto follows the Longshot launcher's language, else the system's; or pick one in the settings. Names are the game's own. |
 | 🎨 **Longshot's look** | The launcher's colours, fonts and colour stripe, framed in your profile colour. |
@@ -85,13 +85,13 @@ It follows the most recent save. To follow another slot, click the slot name at 
 
 ## Using it
 
-- **Chapter / Area**, top left: by chapter, the story comes first, then each place; by area, each place is grouped
-  by kind, what you can do now first.
-- **Everything missing so far**: what is left from the past chapters up to the current one, in one list.
-- **Only what is feasible**: hides what needs an item, a song or the adult age you do not have yet.
-- **Also show what is done**: brings back the ticked items.
+- **Feasible / Left / All**, above the list: what you can do now (up to the current chapter), everything not done up to
+  the current chapter, or the whole game with what is done.
+- **Areas**, left: an area shows only its lines, with `done/total` and `+feasible`, and a bar. **Follow** (on by
+  default) keeps the list on the area you are in; choosing an area turns it off.
+- **A line**: its name, then one line of text (what is missing, what it gives, how to get it); a click opens it in full.
 - **Search**: by item, place or anything in the description.
-- **Settings**: language (Auto, English, French), *follow the area you are in*, updates, the save folder, and *Change
+- **Settings**: language (Auto, English, French), updates, the save folder, and *Change
   the save*.
 - **Change the save** (off by default, game closed only): a click on the mark of a feasible line ticks it in the save,
   as the game itself would: the reward or the content is given (rupees within your wallet, a Piece of Heart that

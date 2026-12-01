@@ -138,7 +138,10 @@ pub fn ranger<'a>(
         (
             Some(z.cle) != ici,
             z.possibles == 0,
-            ORDRE_ZONES.iter().position(|k| *k == z.cle).unwrap_or(usize::MAX),
+            ORDRE_ZONES
+                .iter()
+                .position(|k| *k == z.cle)
+                .unwrap_or(usize::MAX),
         )
     });
     Rangement { histoire, zones }
@@ -155,7 +158,10 @@ pub struct Sous<'a> {
 pub fn sous_texte(x: &Element, fait: bool, possible: bool) -> Sous<'_> {
     let [recompense, conditions, detail] = x.parties();
     // the kinds whose name already says what they give
-    let nomme = matches!(x.genre.as_str(), "coeur" | "skulltula" | "fee" | "haricot" | "spectre");
+    let nomme = matches!(
+        x.genre.as_str(),
+        "coeur" | "skulltula" | "fee" | "haricot" | "spectre"
+    );
     let redondante = nomme || x.nom().to_lowercase().contains(&recompense.to_lowercase());
     Sous {
         manque: (!fait && !possible && !conditions.is_empty()).then_some(conditions),
@@ -174,19 +180,68 @@ mod tests {
         let l = |c: u32, lieu: &str, nom: &str, note: &str, req: &str, zone: &str, genre: &str| {
             format!("{c}\t{lieu}\t{nom}\t{note}\tbool 1 0\t{req}\t\t\t{zone}\t{genre}\n")
         };
-        let mut t =
-            String::from("#chapter\t0\tUn\tOne\n#chapter\t1\tDeux\tTwo\n#chapter\t2\tTrois\tThree\n");
+        let mut t = String::from(
+            "#chapter\t0\tUn\tOne\n#chapter\t1\tDeux\tTwo\n#chapter\t2\tTrois\tThree\n",
+        );
         t += &l(0, "Story", "S0a", "║║s0a", "", "KokiriForest", "story"); // 0
         t += &l(0, "Story", "S0b", "║║s0b", "", "KokiriForest", "story"); // 1
         t += &l(1, "Story", "S1a", "║║s1a", "", "HyruleField", "story"); // 2
         t += &l(2, "Story", "S2", "║║s2", "", "Market", "story"); // 3
-        t += &l(0, "KokiriForest", "Coffre forêt", "║║c", "", "KokiriForest", "chest"); // 4
-        t += &l(0, "KokiriForest", "Fait forêt", "║║c", "", "KokiriForest", "chest"); // 5
-        t += &l(0, "KokiriForest", "Quête forêt", "║║q", "", "KokiriForest", "quest"); // 6
-        t += &l(1, "HyruleField", "Champ pas encore", "║il faut X║c", "", "HyruleField", "chest"); // 7
-        t += &l(1, "HyruleField", "Champ possible", "║║c", "", "HyruleField", "chest"); // 8
+        t += &l(
+            0,
+            "KokiriForest",
+            "Coffre forêt",
+            "║║c",
+            "",
+            "KokiriForest",
+            "chest",
+        ); // 4
+        t += &l(
+            0,
+            "KokiriForest",
+            "Fait forêt",
+            "║║c",
+            "",
+            "KokiriForest",
+            "chest",
+        ); // 5
+        t += &l(
+            0,
+            "KokiriForest",
+            "Quête forêt",
+            "║║q",
+            "",
+            "KokiriForest",
+            "quest",
+        ); // 6
+        t += &l(
+            1,
+            "HyruleField",
+            "Champ pas encore",
+            "║il faut X║c",
+            "",
+            "HyruleField",
+            "chest",
+        ); // 7
+        t += &l(
+            1,
+            "HyruleField",
+            "Champ possible",
+            "║║c",
+            "",
+            "HyruleField",
+            "chest",
+        ); // 8
         t += &l(2, "Market", "Marché futur", "║║c", "", "Market", "chest"); // 9
-        t += &l(0, "LostWood", "Bois pas encore", "║║c", "", "LostWood", "chest"); // 10
+        t += &l(
+            0,
+            "LostWood",
+            "Bois pas encore",
+            "║║c",
+            "",
+            "LostWood",
+            "chest",
+        ); // 10
         lire_catalogue(&t, "test").unwrap()
     }
 
@@ -207,7 +262,12 @@ mod tests {
         r.zones.iter().map(|z| z.cle).collect()
     }
     fn lignes(r: &Rangement, cle: &str) -> Vec<usize> {
-        r.zones.iter().find(|z| z.cle == cle).unwrap().lignes.clone()
+        r.zones
+            .iter()
+            .find(|z| z.cle == cle)
+            .unwrap()
+            .lignes
+            .clone()
     }
 
     #[test]
@@ -256,7 +316,10 @@ mod tests {
             cles(&lancer(&c, Some("LostWood"), Afficher::Possible, "")),
             ["LostWood", "KokiriForest", "HyruleField"]
         );
-        assert_eq!(cles(&lancer(&c, Some("HyruleField"), Afficher::Tout, ""))[0], "HyruleField");
+        assert_eq!(
+            cles(&lancer(&c, Some("HyruleField"), Afficher::Tout, ""))[0],
+            "HyruleField"
+        );
     }
 
     #[test]
@@ -265,7 +328,11 @@ mod tests {
         let r = lancer(&c, None, Afficher::Possible, "");
         // S0a is done; S0b and S1a are not and in scope; S2 is a later chapter
         assert_eq!(r.histoire, vec![1, 2]);
-        assert!(r.zones.iter().all(|z| z.lignes.iter().all(|&i| c.elements[i].lieu != "Story")));
+        assert!(
+            r.zones
+                .iter()
+                .all(|z| z.lignes.iter().all(|&i| c.elements[i].lieu != "Story"))
+        );
         // a feasible one goes first, and only two are kept
         let (f, mut p) = etat(&c);
         p[1] = false;
@@ -278,20 +345,35 @@ mod tests {
     fn la_recherche_porte_sur_le_nom_le_detail_et_le_nom_de_zone() {
         let c = cat();
         let r = lancer(&c, None, Afficher::Tout, "quête");
-        assert_eq!(r.zones.iter().flat_map(|z| z.lignes.clone()).collect::<Vec<_>>(), vec![6]);
+        assert_eq!(
+            r.zones
+                .iter()
+                .flat_map(|z| z.lignes.clone())
+                .collect::<Vec<_>>(),
+            vec![6]
+        );
         let r = lancer(&c, None, Afficher::Tout, "s1a"); // the detail of a story line
         assert_eq!(r.histoire, vec![2]);
         let mut c2 = cat();
         c2.lieux.insert("LostWood".into(), "Bois Perdus".into());
         let r = lancer(&c2, None, Afficher::Tout, "perdus");
-        assert_eq!(r.zones.iter().flat_map(|z| z.lignes.clone()).collect::<Vec<_>>(), vec![10]);
+        assert_eq!(
+            r.zones
+                .iter()
+                .flat_map(|z| z.lignes.clone())
+                .collect::<Vec<_>>(),
+            vec![10]
+        );
     }
 
     #[test]
     fn il_manque_pour_le_pas_encore_faisable_et_recompense_masquee_si_redondante() {
         let mut c = cat();
         let s = sous_texte(&c.elements[7], false, false);
-        assert_eq!((s.manque, s.donne, s.detail), (Some("il faut X"), None, "c"));
+        assert_eq!(
+            (s.manque, s.donne, s.detail),
+            (Some("il faut X"), None, "c")
+        );
         // feasible, or done: nothing missing
         assert!(sous_texte(&c.elements[7], false, true).manque.is_none());
         assert!(sous_texte(&c.elements[7], true, false).manque.is_none());
