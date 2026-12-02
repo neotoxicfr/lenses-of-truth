@@ -140,7 +140,7 @@ pub fn ranger<'a>(
 
     let mut zones: Vec<Zone> = vec![];
     for (i, x) in cat.elements.iter().enumerate() {
-        if x.lieu == "Story" || !dans_la_portee(i) {
+        if x.lieu == "Story" {
             continue;
         }
         let k = match zones.iter().position(|z| z.cle == x.zone) {
@@ -160,7 +160,11 @@ pub fn ranger<'a>(
         z.faits += faits[i] as usize;
         z.possibles += possibles[i] as usize;
         z.total += 1;
-        if montre(i) && trouve(x) && recompenses.get(rang_recompense(x)).copied().unwrap_or(true) {
+        if dans_la_portee(i)
+            && montre(i)
+            && trouve(x)
+            && recompenses.get(rang_recompense(x)).copied().unwrap_or(true)
+        {
             z.lignes.push(i);
         }
     }
@@ -200,7 +204,8 @@ pub fn majuscule(s: &str) -> String {
         .unwrap_or_default()
 }
 
-/// Each part of the note starts with a capital, as in the game's Progress window.
+/// A part of the note that starts the text shown has a capital (« Il manque : Arc des fées », « Ça… »); after « Donne : »
+/// the reward is left as the catalogue writes it.
 pub fn sous_texte(x: &Element, fait: bool, possible: bool) -> Sous {
     let [recompense, conditions, detail] = x.parties();
     // the kinds whose name already says what they give
@@ -209,10 +214,17 @@ pub fn sous_texte(x: &Element, fait: bool, possible: bool) -> Sous {
         "coeur" | "skulltula" | "fee" | "haricot" | "spectre"
     );
     let redondante = nomme || x.nom().to_lowercase().contains(&recompense.to_lowercase());
+    let manque = (!fait && !possible && !conditions.is_empty()).then(|| majuscule(conditions));
+    let donne = (!recompense.is_empty() && !redondante).then(|| recompense.to_string());
     Sous {
-        manque: (!fait && !possible && !conditions.is_empty()).then(|| majuscule(conditions)),
-        donne: (!recompense.is_empty() && !redondante).then(|| majuscule(recompense)),
-        detail: majuscule(detail),
+        // a capital only when the detail starts the text shown (after « Il manque : » or « Donne : » it runs on)
+        detail: if manque.is_none() && donne.is_none() {
+            majuscule(detail)
+        } else {
+            detail.to_string()
+        },
+        manque,
+        donne,
     }
 }
 
@@ -327,6 +339,15 @@ mod tests {
         assert_eq!(lignes(&r, "Market"), vec![9]);
         let m = r.zones.iter().find(|z| z.cle == "Market").unwrap();
         assert_eq!((m.possibles, m.lignes.len()), (1, 1));
+        // the same counts under every filter
+        for a in [Afficher::Reste, Afficher::Tout] {
+            let r2 = lancer(&c, None, a, "");
+            let m2 = r2.zones.iter().find(|z| z.cle == "Market").unwrap();
+            assert_eq!(
+                (m2.faits, m2.possibles, m2.total),
+                (m.faits, m.possibles, m.total)
+            );
+        }
     }
 
     #[test]
@@ -336,7 +357,14 @@ mod tests {
         assert_eq!(lignes(&r, "HyruleField"), vec![8, 7]);
         assert_eq!(lignes(&r, "LostWood"), vec![10]);
         assert_eq!(lignes(&r, "KokiriForest"), vec![6, 4]);
-        assert!(!cles(&r).contains(&"Market"));
+        // the area's counts cover all its lines, filter and chapter apart; its list stays filtered
+        let m = r.zones.iter().find(|z| z.cle == "Market").unwrap();
+        assert_eq!(
+            (m.faits, m.possibles, m.total, m.lignes.len()),
+            (0, 1, 1, 0)
+        );
+        let h = r.zones.iter().find(|z| z.cle == "HyruleField").unwrap();
+        assert_eq!((h.faits, h.possibles, h.total), (0, 1, 2));
     }
 
     #[test]
@@ -441,7 +469,7 @@ mod tests {
         let s = sous_texte(&c.elements[7], false, false);
         assert_eq!(
             (s.manque, s.donne, s.detail),
-            (Some("Il faut X".to_string()), None, "C".to_string())
+            (Some("Il faut X".to_string()), None, "c".to_string())
         );
         // feasible, or done: nothing missing
         assert!(sous_texte(&c.elements[7], false, true).manque.is_none());
@@ -452,17 +480,20 @@ mod tests {
             sous_texte(&c.elements[8], false, true).donne,
             Some("Épée".to_string())
         );
-        // every part starts with a capital, even a lower-case one (« arc des fées »)
+        // a capital where a part starts the text (« Arc des fées »), none after « Donne : » or in a detail that follows
         c.elements[8].note = "saphir zora║arc des fées║ça".into();
         let s = sous_texte(&c.elements[8], false, false);
         assert_eq!(
             (s.donne, s.manque, s.detail),
             (
-                Some("Saphir zora".to_string()),
+                Some("saphir zora".to_string()),
                 Some("Arc des fées".to_string()),
-                "Ça".to_string()
+                "ça".to_string()
             )
         );
+        // alone, the detail starts the text: capital
+        c.elements[8].note = "║║ça".into();
+        assert_eq!(sous_texte(&c.elements[8], false, true).detail, "Ça");
         assert_eq!(majuscule(""), "");
         c.elements[8].note = "Épée║║d".into();
         c.elements[8].libelle = "Coffre de l'épée".into();

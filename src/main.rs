@@ -1069,7 +1069,8 @@ fn ligne_menu(
     let (faits, possibles, total) = part;
     let fini = faits == total && total > 0;
     let fond = if choisi {
-        theme::CHOISI
+        // clearly lighter than the 7 % shading, with the accent edge below
+        Color32::from_rgb(0x4d, 0x3a, 0x2b)
     } else if alt {
         // every other area a shade lighter (7 %), as the lines of the list
         Color32::from_white_alpha(18)
@@ -1078,8 +1079,17 @@ fn ligne_menu(
     };
     let r = egui::Frame::new()
         .fill(fond)
+        // the edge is always there (transparent when not chosen), so nothing moves when an area is chosen
+        .stroke(egui::Stroke::new(
+            2.0,
+            if choisi {
+                theme::profil()
+            } else {
+                Color32::TRANSPARENT
+            },
+        ))
         .corner_radius(10)
-        .inner_margin(egui::Margin::symmetric(12, 7))
+        .inner_margin(egui::Margin::symmetric(10, 5))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
