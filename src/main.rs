@@ -500,7 +500,7 @@ impl eframe::App for Appli {
                     } else {
                         (Marque::Rien, format!("{} {coches}/{}", t("Récompense", "Reward"), recompenses.len()))
                     };
-                    let (bouton, _) = egui::containers::menu::MenuButton::from_button(egui::Button::new("").min_size(egui::vec2(130.0, 30.0)))
+                    let (bouton, _) = egui::containers::menu::MenuButton::from_button(egui::Button::new("").min_size(egui::vec2(156.0, 30.0)))
                         .config(egui::containers::menu::MenuConfig::new().close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside))
                         .ui(ui, |ui| {
                             for (k, (_, fr, en)) in RECOMPENSES.iter().enumerate() {
@@ -510,8 +510,8 @@ impl eframe::App for Appli {
                     peindre_bouton(ui, &bouton, marque, &texte, true);
                     bouton.on_hover_text(t("Ne lister que certains types de récompense", "List only some reward types"));
                 };
-                // 260 (search) + 3 x 96 + 130 (buttons) + the gaps: when there is no room, the search goes on its own line above
-                if ui.available_width() >= 260.0 + 96.0 * 3.0 + 130.0 + 5.0 * 8.0 {
+                // 260 (search) + 3 x 96 + 156 (buttons) + the gaps: when there is no room, the search goes on its own line above
+                if ui.available_width() >= 260.0 + 96.0 * 3.0 + 156.0 + 5.0 * 8.0 {
                     ui.horizontal(|ui| {
                         recherche(ui, filtre);
                         ui.add_space(12.0);
@@ -1014,7 +1014,7 @@ fn peindre_bouton(ui: &egui::Ui, r: &egui::Response, marque: Marque, texte: &str
         Marque::Coche | Marque::Rond => 12.0,
     };
     let avant = if m > 0.0 { m + 6.0 } else { 0.0 };
-    let apres = if fleche { 7.0 + 8.0 } else { 0.0 };
+    let apres = if fleche { 10.0 + 8.0 } else { 0.0 };
     let mut x = r.rect.center().x - (avant + g.size().x + apres) / 2.0;
     let cy = r.rect.center().y;
     let trait_ = egui::Stroke::new(2.0, theme::CREME);
@@ -1041,7 +1041,7 @@ fn peindre_bouton(ui: &egui::Ui, r: &egui::Response, marque: Marque, texte: &str
     let w = g.size().x;
     p.galley(egui::pos2(x, cy - g.size().y / 2.0), g, theme::CREME);
     if fleche {
-        let c = egui::pos2(x + w + 7.0 + 4.0, cy);
+        let c = egui::pos2(x + w + 10.0 + 4.0, cy);
         p.add(egui::Shape::convex_polygon(
             vec![
                 c + egui::vec2(-4.0, -2.0),
