@@ -1079,14 +1079,22 @@ fn ligne_menu(
             ui.horizontal(|ui| {
                 // the counts first, on the right; the title takes the rest of the room and is cut (« … ») if too long
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if possibles > 0 {
-                        ui.label(RichText::new(format!("+{possibles}")).color(theme::MOUTARDE));
+                    // done (sage) / feasible (mustard) / all, as the bar shows them
+                    let police = egui::TextStyle::Body.resolve(ui.style());
+                    let mut compte = egui::text::LayoutJob::default();
+                    for (bout, couleur) in [
+                        (faits.to_string(), theme::SAUGE),
+                        ("/".to_string(), theme::ATTENUE),
+                        (possibles.to_string(), theme::MOUTARDE),
+                        (format!("/{total}"), theme::ATTENUE),
+                    ] {
+                        compte.append(
+                            &bout,
+                            0.0,
+                            egui::TextFormat::simple(police.clone(), couleur),
+                        );
                     }
-                    ui.label(RichText::new(format!("{faits}/{total}")).color(if fini {
-                        theme::SAUGE
-                    } else {
-                        theme::ATTENUE
-                    }));
+                    ui.label(compte);
                     ui.add_space(6.0);
                     ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                         // (the head's room on every row, so the names stay aligned)
