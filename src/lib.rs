@@ -113,10 +113,75 @@ impl Element {
     pub fn parties(&self) -> [&str; 3] {
         let mut p = self.texte().splitn(3, '║');
         match (p.next(), p.next(), p.next()) {
-            (Some(r), Some(c), Some(d)) => [r, c, d],
+            (Some(r), Some(c), Some(d)) => [r, sans_age(c), d],
             (Some(d), _, _) => ["", "", d],
             _ => ["", "", ""],
         }
+    }
+}
+
+/// Items only an adult uses, and only a child, lower case, French and English (the same lists as Longshot's
+/// Progress window, `view.ts`'s `ONE_AGE`, and the launcher's `ageless`).
+const ADULTE_SEUL: &[&str] = &[
+    "arc",
+    "arc des fées",
+    "fairy bow",
+    "grappin",
+    "super grappin",
+    "grappin long",
+    "hookshot",
+    "longshot",
+    "masse des titans",
+    "marteau",
+    "megaton hammer",
+    "bottes de plomb",
+    "iron boots",
+    "bottes des airs",
+    "hover boots",
+    "gantelets d'argent",
+    "silver gauntlets",
+    "gantelets d'or",
+    "golden gauntlets",
+    "tunique goron",
+    "goron tunic",
+    "tunique zora",
+    "zora tunic",
+    "bouclier miroir",
+    "mirror shield",
+    "flèches de feu",
+    "fire arrows",
+    "flèches de lumière",
+    "light arrows",
+    "épona",
+    "epona",
+];
+const ENFANT_SEUL: &[&str] = &[
+    "boomerang",
+    "lance-pierre",
+    "lance-pierre des fées",
+    "slingshot",
+    "fairy slingshot",
+];
+
+/// Conditions without their age when an item they need is that age's alone (« arc des fées · adulte » :
+/// « arc des fées »); an item that is one way of several (in « ou » or in brackets) does not tell the age.
+pub fn sans_age(conditions: &str) -> &str {
+    let Some(i) = conditions.rfind(" · ") else {
+        return conditions;
+    };
+    let (objets, age) = (&conditions[..i], &conditions[i + " · ".len()..]);
+    let seuls = match age {
+        "adulte" | "adult" | "as an adult" => ADULTE_SEUL,
+        "enfant" | "child" | "as a child" => ENFANT_SEUL,
+        _ => return conditions,
+    };
+    if objets
+        .split(", ")
+        .any(|x| seuls.contains(&x.trim().to_lowercase().as_str()))
+    {
+        objets
+    } else {
+        conditions
     }
 }
 
@@ -1301,6 +1366,35 @@ impl Suivi {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn les_conditions_taisent_l_age_qu_un_objet_dit_deja() {
+        assert_eq!(sans_age("arc des fées · adulte"), "arc des fées");
+        assert_eq!(
+            sans_age("Iron Boots, Zora Tunic · as an adult"),
+            "Iron Boots, Zora Tunic"
+        );
+        assert_eq!(
+            sans_age("Gerudo Pass, Hookshot · as an adult"),
+            "Gerudo Pass, Hookshot"
+        );
+        assert_eq!(sans_age("boomerang · enfant"), "boomerang");
+        // no item of one age, one way of two, the other age's item
+        assert_eq!(
+            sans_age("lunettes de vérité · adulte"),
+            "lunettes de vérité · adulte"
+        );
+        assert_eq!(
+            sans_age("bombes (ou masse des titans) · adulte"),
+            "bombes (ou masse des titans) · adulte"
+        );
+        assert_eq!(
+            sans_age("Fairy Bow or Din's Fire · as an adult"),
+            "Fairy Bow or Din's Fire · as an adult"
+        );
+        assert_eq!(sans_age("grappin · enfant"), "grappin · enfant");
+        assert_eq!(sans_age("adulte"), "adulte");
+    }
 
     /// The same chest seen from two maps (« A/B »): either field makes it done ; « pas X » is the opposite of X.
     #[test]
