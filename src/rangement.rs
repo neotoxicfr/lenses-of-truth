@@ -111,7 +111,13 @@ pub fn ranger<'a>(
     recompenses: &[bool],
 ) -> Rangement<'a> {
     let cherche = cherche.to_lowercase();
-    let dans_la_portee = |x: &Element| afficher == Afficher::Tout || x.chapitre <= en_cours;
+    // what is feasible now is in scope whatever its chapter (so an area's count and its list agree); what is left
+    // stops at the current chapter
+    let dans_la_portee = |i: usize| {
+        afficher == Afficher::Tout
+            || cat.elements[i].chapitre <= en_cours
+            || (afficher == Afficher::Possible && possibles[i] && !faits[i])
+    };
     let montre = |i: usize| match afficher {
         Afficher::Tout => true,
         Afficher::Reste => !faits[i],
@@ -126,7 +132,7 @@ pub fn ranger<'a>(
     let mut histoire: Vec<usize> = (0..cat.elements.len())
         .filter(|&i| {
             let x = &cat.elements[i];
-            x.lieu == "Story" && dans_la_portee(x) && !faits[i] && trouve(x)
+            x.lieu == "Story" && dans_la_portee(i) && !faits[i] && trouve(x)
         })
         .collect();
     histoire.sort_by_key(|&i| (!possibles[i], cat.elements[i].chapitre));
@@ -134,7 +140,7 @@ pub fn ranger<'a>(
 
     let mut zones: Vec<Zone> = vec![];
     for (i, x) in cat.elements.iter().enumerate() {
-        if x.lieu == "Story" || !dans_la_portee(x) {
+        if x.lieu == "Story" {
             continue;
         }
         let k = match zones.iter().position(|z| z.cle == x.zone) {
@@ -154,7 +160,11 @@ pub fn ranger<'a>(
         z.faits += faits[i] as usize;
         z.possibles += possibles[i] as usize;
         z.total += 1;
-        if montre(i) && trouve(x) && recompenses.get(rang_recompense(x)).copied().unwrap_or(true) {
+        if dans_la_portee(i)
+            && montre(i)
+            && trouve(x)
+            && recompenses.get(rang_recompense(x)).copied().unwrap_or(true)
+        {
             z.lignes.push(i);
         }
     }
@@ -180,13 +190,23 @@ pub fn ranger<'a>(
 
 /// What a line says under its name (one line of text): what is missing when it cannot be done yet, what it gives when
 /// its name does not already say it, then the detail.
-pub struct Sous<'a> {
-    pub manque: Option<&'a str>,
-    pub donne: Option<&'a str>,
-    pub detail: &'a str,
+pub struct Sous {
+    pub manque: Option<String>,
+    pub donne: Option<String>,
+    pub detail: String,
 }
 
-pub fn sous_texte(x: &Element, fait: bool, possible: bool) -> Sous<'_> {
+/// `s` with its first letter in capital (« saphir zora » : « Saphir zora »).
+pub fn majuscule(s: &str) -> String {
+    let mut c = s.chars();
+    c.next()
+        .map(|p| p.to_uppercase().chain(c).collect())
+        .unwrap_or_default()
+}
+
+/// A part of the note that starts the text shown has a capital (« Il manque : Arc des fées », « Ça… »); after « Donne : »
+/// the reward is left as the catalogue writes it.
+pub fn sous_texte(x: &Element, fait: bool, possible: bool) -> Sous {
     let [recompense, conditions, detail] = x.parties();
     // the kinds whose name already says what they give
     let nomme = matches!(
@@ -194,10 +214,17 @@ pub fn sous_texte(x: &Element, fait: bool, possible: bool) -> Sous<'_> {
         "coeur" | "skulltula" | "fee" | "haricot" | "spectre"
     );
     let redondante = nomme || x.nom().to_lowercase().contains(&recompense.to_lowercase());
+    let manque = (!fait && !possible && !conditions.is_empty()).then(|| majuscule(conditions));
+    let donne = (!recompense.is_empty() && !redondante).then(|| recompense.to_string());
     Sous {
-        manque: (!fait && !possible && !conditions.is_empty()).then_some(conditions),
-        donne: (!recompense.is_empty() && !redondante).then_some(recompense),
-        detail,
+        // a capital only when the detail starts the text shown (after « Il manque : » or « Donne : » it runs on)
+        detail: if manque.is_none() && donne.is_none() {
+            majuscule(detail)
+        } else {
+            detail.to_string()
+        },
+        manque,
+        donne,
     }
 }
 
@@ -308,8 +335,19 @@ mod tests {
         assert_eq!(lignes(&r, "KokiriForest"), vec![6, 4]);
         assert_eq!(lignes(&r, "HyruleField"), vec![8]);
         assert!(lignes(&r, "LostWood").is_empty());
-        // the area of a later chapter is out of scope: not listed at all
-        assert!(!cles(&r).contains(&"Market"));
+        // what is feasible shows whatever its chapter, and the area's count agrees with its list
+        assert_eq!(lignes(&r, "Market"), vec![9]);
+        let m = r.zones.iter().find(|z| z.cle == "Market").unwrap();
+        assert_eq!((m.possibles, m.lignes.len()), (1, 1));
+        // the same counts under every filter
+        for a in [Afficher::Reste, Afficher::Tout] {
+            let r2 = lancer(&c, None, a, "");
+            let m2 = r2.zones.iter().find(|z| z.cle == "Market").unwrap();
+            assert_eq!(
+                (m2.faits, m2.possibles, m2.total),
+                (m.faits, m.possibles, m.total)
+            );
+        }
     }
 
     #[test]
@@ -319,7 +357,14 @@ mod tests {
         assert_eq!(lignes(&r, "HyruleField"), vec![8, 7]);
         assert_eq!(lignes(&r, "LostWood"), vec![10]);
         assert_eq!(lignes(&r, "KokiriForest"), vec![6, 4]);
-        assert!(!cles(&r).contains(&"Market"));
+        // the area's counts cover all its lines, filter and chapter apart; its list stays filtered
+        let m = r.zones.iter().find(|z| z.cle == "Market").unwrap();
+        assert_eq!(
+            (m.faits, m.possibles, m.total, m.lignes.len()),
+            (0, 1, 1, 0)
+        );
+        let h = r.zones.iter().find(|z| z.cle == "HyruleField").unwrap();
+        assert_eq!((h.faits, h.possibles, h.total), (0, 1, 2));
     }
 
     #[test]
@@ -337,15 +382,15 @@ mod tests {
     #[test]
     fn la_zone_de_link_d_abord_puis_les_possibles_puis_l_histoire() {
         let c = cat();
-        // nobody there: Kokiri and Hyrule (something possible, story order), then Lost Wood (nothing possible)
+        // nobody there: Kokiri, Hyrule and Market (something possible, story order), then Lost Wood (nothing possible)
         assert_eq!(
             cles(&lancer(&c, None, Afficher::Possible, "")),
-            ["KokiriForest", "HyruleField", "LostWood"]
+            ["KokiriForest", "HyruleField", "Market", "LostWood"]
         );
         // Link in the Lost Wood, which has nothing possible: it still comes first
         assert_eq!(
             cles(&lancer(&c, Some("LostWood"), Afficher::Possible, "")),
-            ["LostWood", "KokiriForest", "HyruleField"]
+            ["LostWood", "KokiriForest", "HyruleField", "Market"]
         );
         assert_eq!(
             cles(&lancer(&c, Some("HyruleField"), Afficher::Tout, ""))[0],
@@ -357,7 +402,7 @@ mod tests {
     fn l_histoire_en_tete_deux_lignes_les_faisables_d_abord_et_hors_des_zones() {
         let c = cat();
         let r = lancer(&c, None, Afficher::Possible, "");
-        // S0a is done; S0b and S1a are not and in scope; S2 is a later chapter
+        // S0a is done; S0b and S1a are not and in scope; S2 is a later chapter (feasible, but only two are kept)
         assert_eq!(r.histoire, vec![1, 2]);
         assert!(
             r.zones
@@ -424,14 +469,33 @@ mod tests {
         let s = sous_texte(&c.elements[7], false, false);
         assert_eq!(
             (s.manque, s.donne, s.detail),
-            (Some("il faut X"), None, "c")
+            (Some("Il faut X".to_string()), None, "c".to_string())
         );
         // feasible, or done: nothing missing
         assert!(sous_texte(&c.elements[7], false, true).manque.is_none());
         assert!(sous_texte(&c.elements[7], true, false).manque.is_none());
         // a reward is shown unless the name already says it (case ignored) or the kind says it
         c.elements[8].note = "Épée║║d".into();
-        assert_eq!(sous_texte(&c.elements[8], false, true).donne, Some("Épée"));
+        assert_eq!(
+            sous_texte(&c.elements[8], false, true).donne,
+            Some("Épée".to_string())
+        );
+        // a capital where a part starts the text (« Arc des fées »), none after « Donne : » or in a detail that follows
+        c.elements[8].note = "saphir zora║arc des fées║ça".into();
+        let s = sous_texte(&c.elements[8], false, false);
+        assert_eq!(
+            (s.donne, s.manque, s.detail),
+            (
+                Some("saphir zora".to_string()),
+                Some("Arc des fées".to_string()),
+                "ça".to_string()
+            )
+        );
+        // alone, the detail starts the text: capital
+        c.elements[8].note = "║║ça".into();
+        assert_eq!(sous_texte(&c.elements[8], false, true).detail, "Ça");
+        assert_eq!(majuscule(""), "");
+        c.elements[8].note = "Épée║║d".into();
         c.elements[8].libelle = "Coffre de l'épée".into();
         assert_eq!(sous_texte(&c.elements[8], false, true).donne, None);
         c.elements[8].libelle = "Autre".into();

@@ -113,10 +113,75 @@ impl Element {
     pub fn parties(&self) -> [&str; 3] {
         let mut p = self.texte().splitn(3, '║');
         match (p.next(), p.next(), p.next()) {
-            (Some(r), Some(c), Some(d)) => [r, c, d],
+            (Some(r), Some(c), Some(d)) => [r, sans_age(c), d],
             (Some(d), _, _) => ["", "", d],
             _ => ["", "", ""],
         }
+    }
+}
+
+/// Items only an adult uses, and only a child, lower case, French and English (the same lists as Longshot's
+/// Progress window, `view.ts`'s `ONE_AGE`, and the launcher's `ageless`).
+const ADULTE_SEUL: &[&str] = &[
+    "arc",
+    "arc des fées",
+    "fairy bow",
+    "grappin",
+    "super grappin",
+    "grappin long",
+    "hookshot",
+    "longshot",
+    "masse des titans",
+    "marteau",
+    "megaton hammer",
+    "bottes de plomb",
+    "iron boots",
+    "bottes des airs",
+    "hover boots",
+    "gantelets d'argent",
+    "silver gauntlets",
+    "gantelets d'or",
+    "golden gauntlets",
+    "tunique goron",
+    "goron tunic",
+    "tunique zora",
+    "zora tunic",
+    "bouclier miroir",
+    "mirror shield",
+    "flèches de feu",
+    "fire arrows",
+    "flèches de lumière",
+    "light arrows",
+    "épona",
+    "epona",
+];
+const ENFANT_SEUL: &[&str] = &[
+    "boomerang",
+    "lance-pierre",
+    "lance-pierre des fées",
+    "slingshot",
+    "fairy slingshot",
+];
+
+/// Conditions without their age when an item they need is that age's alone (« arc des fées · adulte » :
+/// « arc des fées »); an item that is one way of several (in « ou » or in brackets) does not tell the age.
+pub fn sans_age(conditions: &str) -> &str {
+    let Some(i) = conditions.rfind(" · ") else {
+        return conditions;
+    };
+    let (objets, age) = (&conditions[..i], &conditions[i + " · ".len()..]);
+    let seuls = match age {
+        "adulte" | "adult" | "as an adult" => ADULTE_SEUL,
+        "enfant" | "child" | "as a child" => ENFANT_SEUL,
+        _ => return conditions,
+    };
+    if objets
+        .split(", ")
+        .any(|x| seuls.contains(&x.trim().to_lowercase().as_str()))
+    {
+        objets
+    } else {
+        conditions
     }
 }
 
@@ -376,7 +441,8 @@ pub fn lire_save(d: &[u8]) -> Option<Save> {
         } else if section == SECTION_CLES && h == CLES_HASH {
             debut_cles = Some(v as usize);
         } else {
-            vals.insert(h, v);
+            // the first pair of a hash is the one the game reads
+            vals.entry(h).or_insert(v);
         }
         o += 8;
     }
@@ -554,19 +620,19 @@ pub fn completer(d: &[u8], e: &Element) -> Result<Vec<u8>, String> {
             }
             "piece" => {
                 let (q, l, m) = (n(a.get(1))?, n(a.get(2))?, n(a.get(3))?);
-                if lire(&out, q) + 1 >= 4 {
-                    let max = lire(&out, m) + 4;
+                if lire(&out, q).saturating_add(1) >= 4 {
+                    let max = lire(&out, m).saturating_add(4);
                     poser(&mut out, q, 0)?;
                     poser(&mut out, m, max)?;
                     poser(&mut out, l, max)?;
                 } else {
-                    let v = lire(&out, q) + 1;
+                    let v = lire(&out, q).saturating_add(1);
                     poser(&mut out, q, v)?;
                 }
             }
             "container" => {
                 let (l, m) = (n(a.get(1))?, n(a.get(2))?);
-                let max = lire(&out, m) + 4;
+                let max = lire(&out, m).saturating_add(4);
                 poser(&mut out, m, max)?;
                 poser(&mut out, l, max)?;
             }
@@ -1302,6 +1368,35 @@ impl Suivi {
 mod tests {
     use super::*;
 
+    #[test]
+    fn les_conditions_taisent_l_age_qu_un_objet_dit_deja() {
+        assert_eq!(sans_age("arc des fées · adulte"), "arc des fées");
+        assert_eq!(
+            sans_age("Iron Boots, Zora Tunic · as an adult"),
+            "Iron Boots, Zora Tunic"
+        );
+        assert_eq!(
+            sans_age("Gerudo Pass, Hookshot · as an adult"),
+            "Gerudo Pass, Hookshot"
+        );
+        assert_eq!(sans_age("boomerang · enfant"), "boomerang");
+        // no item of one age, one way of two, the other age's item
+        assert_eq!(
+            sans_age("lunettes de vérité · adulte"),
+            "lunettes de vérité · adulte"
+        );
+        assert_eq!(
+            sans_age("bombes (ou masse des titans) · adulte"),
+            "bombes (ou masse des titans) · adulte"
+        );
+        assert_eq!(
+            sans_age("Fairy Bow or Din's Fire · as an adult"),
+            "Fairy Bow or Din's Fire · as an adult"
+        );
+        assert_eq!(sans_age("grappin · enfant"), "grappin · enfant");
+        assert_eq!(sans_age("adulte"), "adulte");
+    }
+
     /// The same chest seen from two maps (« A/B »): either field makes it done ; « pas X » is the opposite of X.
     #[test]
     fn deux_cases_pour_un_objet_et_la_negation() {
@@ -1440,6 +1535,21 @@ mod tests {
         let mut vide = d.clone();
         vide[0x38..].fill(0);
         assert!(lire_save(&vide).is_none(), "key list still zeros");
+    }
+
+    /// A hash twice in the table: the first pair is the one read (as the game reads it).
+    #[test]
+    fn la_premiere_paire_d_un_hash_est_celle_qui_compte() {
+        let mut d = vec![0u8; 0x20];
+        d[0..4].copy_from_slice(&MAGIC.to_le_bytes());
+        for (h, v) in [(0, SECTION_CLES), (CLES_HASH, 0x40), (5, 1), (5, 2)] {
+            d.extend_from_slice(&h.to_le_bytes());
+            d.extend_from_slice(&v.to_le_bytes());
+        }
+        let fin = d.len() as u32;
+        d[8..12].copy_from_slice(&fin.to_le_bytes());
+        d.extend_from_slice(&0u64.to_le_bytes());
+        assert_eq!(lire_save(&d).expect("complete").vals.get(&5), Some(&1));
     }
 
     /// Two copies under the same name in the same instant: the second gets its own file, the first is kept.
