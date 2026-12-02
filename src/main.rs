@@ -443,13 +443,14 @@ impl eframe::App for Appli {
                             (total, total_possible, n),
                             false,
                             false,
+                            false,
                         )
                         .clicked()
                         {
                             *suivre = false;
                             *zone = None;
                         }
-                        for z in &rangement.zones {
+                        for (k, z) in rangement.zones.iter().enumerate() {
                             if ligne_menu(
                                 ui,
                                 choisie.as_deref() == Some(z.cle),
@@ -457,6 +458,7 @@ impl eframe::App for Appli {
                                 (z.faits, z.possibles, z.total),
                                 ici == Some(z.cle),
                                 true,
+                                k % 2 == 1,
                             )
                             .clicked()
                             {
@@ -498,7 +500,7 @@ impl eframe::App for Appli {
                     } else {
                         (Marque::Rien, format!("{} {coches}/{}", t("Récompense", "Reward"), recompenses.len()))
                     };
-                    let (bouton, _) = egui::containers::menu::MenuButton::from_button(egui::Button::new("").min_size(egui::vec2(130.0, 30.0)))
+                    let (bouton, _) = egui::containers::menu::MenuButton::from_button(egui::Button::new("").min_size(egui::vec2(156.0, 30.0)))
                         .config(egui::containers::menu::MenuConfig::new().close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside))
                         .ui(ui, |ui| {
                             for (k, (_, fr, en)) in RECOMPENSES.iter().enumerate() {
@@ -508,8 +510,8 @@ impl eframe::App for Appli {
                     peindre_bouton(ui, &bouton, marque, &texte, true);
                     bouton.on_hover_text(t("Ne lister que certains types de récompense", "List only some reward types"));
                 };
-                // 260 (search) + 3 x 96 + 130 (buttons) + the gaps: when there is no room, the search goes on its own line above
-                if ui.available_width() >= 260.0 + 96.0 * 3.0 + 130.0 + 5.0 * 8.0 {
+                // 260 (search) + 3 x 96 + 156 (buttons) + the gaps: when there is no room, the search goes on its own line above
+                if ui.available_width() >= 260.0 + 96.0 * 3.0 + 156.0 + 5.0 * 8.0 {
                     ui.horizontal(|ui| {
                         recherche(ui, filtre);
                         ui.add_space(12.0);
@@ -571,16 +573,16 @@ impl eframe::App for Appli {
                         let compte = format!("{} {} · {}/{} {}", z.possibles, t("possibles", "feasible"), z.faits, z.total, t("faits", "done"));
                         titre(ui, cat.nom_lieu(z.cle), ici == Some(z.cle), compte);
                         ui.spacing_mut().item_spacing.y = 2.0;
-                        let mut rang = 0;
                         for (k, &i) in z.lignes.iter().enumerate() {
                             let x = &cat.elements[i];
                             if k == 0 || cat.elements[z.lignes[k - 1]].genre != x.genre {
                                 ui.add_space(4.0);
                                 ui.label(RichText::new(x.nom_genre()).font(theme::fort(13.0)).color(theme::SABLE));
-                                rang = 0;
+                                // a thin rule under the kind's heading, as wide as the lines
+                                let (filet, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 1.0), egui::Sense::hover());
+                                ui.painter().rect_filled(filet, 0.0, theme::FILET);
                             }
-                            ligne(ui, i, rang);
-                            rang += 1;
+                            ligne(ui, i, k);
                         }
                         ui.spacing_mut().item_spacing.y = 6.0;
                     }
@@ -1012,7 +1014,7 @@ fn peindre_bouton(ui: &egui::Ui, r: &egui::Response, marque: Marque, texte: &str
         Marque::Coche | Marque::Rond => 12.0,
     };
     let avant = if m > 0.0 { m + 6.0 } else { 0.0 };
-    let apres = if fleche { 7.0 + 8.0 } else { 0.0 };
+    let apres = if fleche { 10.0 + 8.0 } else { 0.0 };
     let mut x = r.rect.center().x - (avant + g.size().x + apres) / 2.0;
     let cy = r.rect.center().y;
     let trait_ = egui::Stroke::new(2.0, theme::CREME);
@@ -1039,7 +1041,7 @@ fn peindre_bouton(ui: &egui::Ui, r: &egui::Response, marque: Marque, texte: &str
     let w = g.size().x;
     p.galley(egui::pos2(x, cy - g.size().y / 2.0), g, theme::CREME);
     if fleche {
-        let c = egui::pos2(x + w + 7.0 + 4.0, cy);
+        let c = egui::pos2(x + w + 10.0 + 4.0, cy);
         p.add(egui::Shape::convex_polygon(
             vec![
                 c + egui::vec2(-4.0, -2.0),
@@ -1062,18 +1064,32 @@ fn ligne_menu(
     part: (usize, usize, usize),
     ici: bool,
     barre: bool,
+    alt: bool,
 ) -> egui::Response {
     let (faits, possibles, total) = part;
     let fini = faits == total && total > 0;
     let fond = if choisi {
-        theme::CHOISI
+        // clearly lighter than the 7 % shading, with the accent edge below
+        Color32::from_rgb(0x4d, 0x3a, 0x2b)
+    } else if alt {
+        // every other area a shade lighter (7 %), as the lines of the list
+        Color32::from_white_alpha(18)
     } else {
         Color32::TRANSPARENT
     };
     let r = egui::Frame::new()
         .fill(fond)
+        // the edge is always there (transparent when not chosen), so nothing moves when an area is chosen
+        .stroke(egui::Stroke::new(
+            2.0,
+            if choisi {
+                theme::profil()
+            } else {
+                Color32::TRANSPARENT
+            },
+        ))
         .corner_radius(10)
-        .inner_margin(egui::Margin::symmetric(12, 7))
+        .inner_margin(egui::Margin::symmetric(10, 5))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
@@ -1220,7 +1236,7 @@ fn ligne_objet(
                     ajouter(&format!("{} {d}", t("Donne :", "Gives:")), theme::ATTENUE);
                 }
                 if !sous.detail.is_empty() {
-                    ajouter(sous.detail, theme::ATTENUE);
+                    ajouter(&sous.detail, theme::ATTENUE);
                 }
                 if !texte.is_empty() {
                     let l = egui::Label::new(texte);

@@ -441,7 +441,8 @@ pub fn lire_save(d: &[u8]) -> Option<Save> {
         } else if section == SECTION_CLES && h == CLES_HASH {
             debut_cles = Some(v as usize);
         } else {
-            vals.insert(h, v);
+            // the first pair of a hash is the one the game reads
+            vals.entry(h).or_insert(v);
         }
         o += 8;
     }
@@ -619,19 +620,19 @@ pub fn completer(d: &[u8], e: &Element) -> Result<Vec<u8>, String> {
             }
             "piece" => {
                 let (q, l, m) = (n(a.get(1))?, n(a.get(2))?, n(a.get(3))?);
-                if lire(&out, q) + 1 >= 4 {
-                    let max = lire(&out, m) + 4;
+                if lire(&out, q).saturating_add(1) >= 4 {
+                    let max = lire(&out, m).saturating_add(4);
                     poser(&mut out, q, 0)?;
                     poser(&mut out, m, max)?;
                     poser(&mut out, l, max)?;
                 } else {
-                    let v = lire(&out, q) + 1;
+                    let v = lire(&out, q).saturating_add(1);
                     poser(&mut out, q, v)?;
                 }
             }
             "container" => {
                 let (l, m) = (n(a.get(1))?, n(a.get(2))?);
-                let max = lire(&out, m) + 4;
+                let max = lire(&out, m).saturating_add(4);
                 poser(&mut out, m, max)?;
                 poser(&mut out, l, max)?;
             }
@@ -1534,6 +1535,21 @@ mod tests {
         let mut vide = d.clone();
         vide[0x38..].fill(0);
         assert!(lire_save(&vide).is_none(), "key list still zeros");
+    }
+
+    /// A hash twice in the table: the first pair is the one read (as the game reads it).
+    #[test]
+    fn la_premiere_paire_d_un_hash_est_celle_qui_compte() {
+        let mut d = vec![0u8; 0x20];
+        d[0..4].copy_from_slice(&MAGIC.to_le_bytes());
+        for (h, v) in [(0, SECTION_CLES), (CLES_HASH, 0x40), (5, 1), (5, 2)] {
+            d.extend_from_slice(&h.to_le_bytes());
+            d.extend_from_slice(&v.to_le_bytes());
+        }
+        let fin = d.len() as u32;
+        d[8..12].copy_from_slice(&fin.to_le_bytes());
+        d.extend_from_slice(&0u64.to_le_bytes());
+        assert_eq!(lire_save(&d).expect("complete").vals.get(&5), Some(&1));
     }
 
     /// Two copies under the same name in the same instant: the second gets its own file, the first is kept.
