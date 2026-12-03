@@ -192,7 +192,7 @@ impl eframe::App for Appli {
         // header: the followed game, its counters, the overall progress
         let entete = egui::Frame::new()
             .fill(theme::FOND)
-            .inner_margin(egui::Margin::symmetric(22, 8));
+            .inner_margin(egui::Margin::symmetric(20, 8));
         egui::Panel::top("haut")
             .frame(entete)
             .show_separator_line(false)
@@ -473,7 +473,7 @@ impl eframe::App for Appli {
         let cadre = egui::Frame::new().fill(theme::PANNEAU).inner_margin(10);
         egui::CentralPanel::default_margins().frame(cadre).show(ui, |ui| {
             let haut = ui.available_height();
-            egui::Frame::new().fill(theme::FOND).stroke(egui::Stroke::new(2.0, theme::profil())).corner_radius(14).inner_margin(egui::Margin::symmetric(22, 12)).show(ui, |ui| {
+            egui::Frame::new().fill(theme::FOND).stroke(egui::Stroke::new(2.0, theme::profil())).corner_radius(14).inner_margin(egui::Margin::symmetric(20, 12)).show(ui, |ui| {
                 // the frame's own margins and stroke (12 + 12 + 2 + 2) are not part of the content height
                 ui.set_min_size(egui::vec2(ui.available_width(), haut - 28.0));
                 let recherche = |ui: &mut egui::Ui, filtre: &mut String| {
@@ -1176,7 +1176,7 @@ fn ligne_objet(
     // every other line on a lighter ground (like the rows of a spreadsheet)
     let carte = egui::Frame::new()
         .fill(if rang % 2 == 1 {
-            theme::RANGEE
+            theme::RELIEF
         } else {
             theme::FOND
         })

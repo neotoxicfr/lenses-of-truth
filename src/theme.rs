@@ -13,7 +13,6 @@ pub const FOND: Color32 = c(0x0d0a08); // Ink.black: top bar, cards
 pub const PANNEAU: Color32 = c(0x211710); // Ink.page: left column
 pub const PUITS: Color32 = c(0x16100b); // Ink.well: fields, bar backgrounds
 pub const RELIEF: Color32 = c(0x1a1411); // the profile picker of the top bar: chips
-pub const RANGEE: Color32 = c(0x1c1611); // every other row of the lists (Progress: #1c1611e6, a warm step above the card)
 pub const BORD_RELIEF: Color32 = c(0x3a2c24);
 pub const CHOISI: Color32 = c(0x3b2c20); // Ink.selected
 pub const FILET: Color32 = c(0x4b3b2e); // Ink.line
