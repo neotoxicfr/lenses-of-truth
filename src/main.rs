@@ -192,7 +192,7 @@ impl eframe::App for Appli {
         // header: the followed game, its counters, the overall progress
         let entete = egui::Frame::new()
             .fill(theme::FOND)
-            .inner_margin(egui::Margin::symmetric(20, 8));
+            .inner_margin(egui::Margin::symmetric(22, 8));
         egui::Panel::top("haut")
             .frame(entete)
             .show_separator_line(false)
@@ -473,7 +473,7 @@ impl eframe::App for Appli {
         let cadre = egui::Frame::new().fill(theme::PANNEAU).inner_margin(10);
         egui::CentralPanel::default_margins().frame(cadre).show(ui, |ui| {
             let haut = ui.available_height();
-            egui::Frame::new().fill(theme::FOND).stroke(egui::Stroke::new(2.0, theme::profil())).corner_radius(14).inner_margin(egui::Margin::symmetric(20, 12)).show(ui, |ui| {
+            egui::Frame::new().fill(theme::FOND).stroke(egui::Stroke::new(2.0, theme::profil())).corner_radius(14).inner_margin(egui::Margin::symmetric(22, 12)).show(ui, |ui| {
                 // the frame's own margins and stroke (12 + 12 + 2 + 2) are not part of the content height
                 ui.set_min_size(egui::vec2(ui.available_width(), haut - 28.0));
                 let recherche = |ui: &mut egui::Ui, filtre: &mut String| {
@@ -493,14 +493,14 @@ impl eframe::App for Appli {
                             *afficher = v;
                         }
                     }
-                    // the reward filter: a box per type, all ticked at start; the button says « ✓ Reward » or « Reward 6/8 »
+                    // the reward filter: a box per type, all ticked at start; the button says « ✓ Rewards filter » or « Rewards filter 6/8 »
                     let coches = recompenses.iter().filter(|&&c| c).count();
                     let (marque, texte) = if coches == recompenses.len() {
-                        (Marque::Coche, t("Récompense", "Reward").to_string())
+                        (Marque::Coche, t("Filtre récompenses", "Rewards filter").to_string())
                     } else {
-                        (Marque::Rien, format!("{} {coches}/{}", t("Récompense", "Reward"), recompenses.len()))
+                        (Marque::Rien, format!("{} {coches}/{}", t("Filtre récompenses", "Rewards filter"), recompenses.len()))
                     };
-                    let (bouton, _) = egui::containers::menu::MenuButton::from_button(egui::Button::new("").min_size(egui::vec2(156.0, 30.0)))
+                    let (bouton, _) = egui::containers::menu::MenuButton::from_button(egui::Button::new("").min_size(egui::vec2(190.0, 30.0)))
                         .config(egui::containers::menu::MenuConfig::new().close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside))
                         .ui(ui, |ui| {
                             for (k, (_, fr, en)) in RECOMPENSES.iter().enumerate() {
@@ -511,7 +511,7 @@ impl eframe::App for Appli {
                     bouton.on_hover_text(t("Ne lister que certains types de récompense", "List only some reward types"));
                 };
                 // 260 (search) + 3 x 96 + 156 (buttons) + the gaps: when there is no room, the search goes on its own line above
-                if ui.available_width() >= 260.0 + 96.0 * 3.0 + 156.0 + 5.0 * 8.0 {
+                if ui.available_width() >= 260.0 + 96.0 * 3.0 + 190.0 + 5.0 * 8.0 {
                     ui.horizontal(|ui| {
                         recherche(ui, filtre);
                         ui.add_space(12.0);
@@ -1176,7 +1176,7 @@ fn ligne_objet(
     // every other line on a lighter ground (like the rows of a spreadsheet)
     let carte = egui::Frame::new()
         .fill(if rang % 2 == 1 {
-            theme::RELIEF
+            theme::RANGEE
         } else {
             theme::FOND
         })
@@ -1227,6 +1227,8 @@ fn ligne_objet(
                     );
                 };
                 if let Some(m) = sous.manque {
+                    // closed, the first way said short; open, all of it
+                    let m = if ouvert { m } else { lenses_of_truth::bref(&m) };
                     ajouter(
                         &format!("{} {m}", t("Il manque :", "Missing:")),
                         theme::ALERTE,
