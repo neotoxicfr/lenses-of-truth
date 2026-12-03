@@ -246,7 +246,7 @@ pub fn bref(besoins: &str) -> String {
     let age_at = voie.rfind(" · ");
     let age = age_at.map_or("", |i| &voie[i..]);
     if !matches!(age, " · adulte" | " · adult" | " · as an adult") {
-        return rangement::majuscule(&tenir(voie));
+        return rangement::chaque_condition(&tenir(voie));
     }
     let objets: Vec<&str> = voie[..age_at.unwrap_or(0)]
         .split(", ")
@@ -257,7 +257,7 @@ pub fn bref(besoins: &str) -> String {
     } else {
         sans_age(&format!("{}{age}", objets.join(", "))).to_string()
     };
-    rangement::majuscule(&tenir(&court))
+    rangement::chaque_condition(&tenir(&court))
 }
 
 /// `besoins` on one line: past `BREF_MAX`, the first items and « +N » for the rest (the age stays at the end).
@@ -1509,7 +1509,7 @@ mod tests {
         );
         assert_eq!(
             bref("Zelda's Lullaby (on the boat), bombs, Lenses of Truth · as an adult"),
-            "Bombs, Lenses of Truth · as an adult"
+            "Bombs, Lenses of Truth · As an adult"
         );
         assert_eq!(
             bref("Goron Bracelet (or Gauntlets) · as an adult"),

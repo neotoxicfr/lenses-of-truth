@@ -204,6 +204,57 @@ pub fn majuscule(s: &str) -> String {
         .unwrap_or_default()
 }
 
+/// Each condition of a line's needs with a capital, as Progress shows them (its `conditions`): the first, each after
+/// « , » or « · », the word after an « ou » / « or » that starts one; nothing inside brackets
+/// (« bombes (ou masse des Titans) · ou adulte » : « Bombes (ou masse des Titans) · ou Adulte »).
+pub fn chaque_condition(s: &str) -> String {
+    let mut sortie = String::with_capacity(s.len());
+    let (mut i, mut premier) = (0, true);
+    while i < s.len() {
+        // a bracket closed later is copied as written; one never closed is text like the rest
+        let fin_parenthese = s[i..].starts_with('(').then(|| s[i..].find(')')).flatten();
+        if let Some(f) = fin_parenthese {
+            sortie.push_str(&s[i..=i + f]);
+            i += f + 1;
+        } else {
+            // past the first character, which may be a « ( » never closed
+            let d = i + s[i..].chars().next().map_or(1, char::len_utf8);
+            let f = s[d..].find('(').map_or(s.len(), |f| d + f);
+            sortie.push_str(&majuscules_hors_parentheses(&s[i..f], premier));
+            i = f;
+        }
+        premier = false;
+    }
+    sortie
+}
+
+fn majuscules_hors_parentheses(morceau: &str, premier: bool) -> String {
+    let mut debuts: Vec<usize> = if premier { vec![0] } else { vec![] };
+    for sep in [", ", " · "] {
+        debuts.extend(morceau.match_indices(sep).map(|(k, _)| k + sep.len()));
+    }
+    debuts.sort_unstable();
+    let (mut sortie, mut copie) = (String::with_capacity(morceau.len()), 0);
+    for p in debuts {
+        let reste = &morceau[p..];
+        let apres_ou = ["ou ", "or "]
+            .iter()
+            .find(|m| reste.starts_with(**m) && reste[m.len()..].starts_with(char::is_lowercase))
+            .map_or(p, |m| p + m.len());
+        if let Some(c) = morceau[apres_ou..]
+            .chars()
+            .next()
+            .filter(|c| c.is_lowercase())
+        {
+            sortie.push_str(&morceau[copie..apres_ou]);
+            sortie.extend(c.to_uppercase());
+            copie = apres_ou + c.len_utf8();
+        }
+    }
+    sortie.push_str(&morceau[copie..]);
+    sortie
+}
+
 /// A part of the note that starts the text shown has a capital (« Il manque : Arc des fées », « Ça… »); after « Donne : »
 /// the reward is left as the catalogue writes it.
 pub fn sous_texte(x: &Element, fait: bool, possible: bool) -> Sous {
@@ -214,7 +265,8 @@ pub fn sous_texte(x: &Element, fait: bool, possible: bool) -> Sous {
         "coeur" | "skulltula" | "fee" | "haricot" | "spectre"
     );
     let redondante = nomme || x.nom().to_lowercase().contains(&recompense.to_lowercase());
-    let manque = (!fait && !possible && !conditions.is_empty()).then(|| majuscule(conditions));
+    let manque =
+        (!fait && !possible && !conditions.is_empty()).then(|| chaque_condition(conditions));
     let donne = (!recompense.is_empty() && !redondante).then(|| recompense.to_string());
     Sous {
         // a capital only when the detail starts the text shown (after « Il manque : » or « Donne : » it runs on)
@@ -495,6 +547,23 @@ mod tests {
         c.elements[8].note = "║║ça".into();
         assert_eq!(sous_texte(&c.elements[8], false, true).detail, "Ça");
         assert_eq!(majuscule(""), "");
+        // each condition of the needs, as Progress's test « each condition of a line's needs starts with a capital »
+        for (brut, vu) in [
+            (
+                "nocturne de l'ombre, lunettes de vérité, grappin",
+                "Nocturne de l'ombre, Lunettes de vérité, Grappin",
+            ),
+            (
+                "bombes (ou masse des titans) · ou adulte",
+                "Bombes (ou masse des titans) · ou Adulte",
+            ),
+            ("Hookshot · adult", "Hookshot · Adult"),
+            ("épée (enfant), bouclier", "Épée (enfant), Bouclier"),
+            ("arc (jamais fermé, ou pas", "Arc (jamais fermé, ou Pas"),
+            ("", ""),
+        ] {
+            assert_eq!(chaque_condition(brut), vu, "{brut}");
+        }
         c.elements[8].note = "Épée║║d".into();
         c.elements[8].libelle = "Coffre de l'épée".into();
         assert_eq!(sous_texte(&c.elements[8], false, true).donne, None);
