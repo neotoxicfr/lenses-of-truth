@@ -185,6 +185,100 @@ pub fn sans_age(conditions: &str) -> &str {
     }
 }
 
+/// What an adult has already, the story's way to the Master Sword (the three stones, the Ocarina of Time and its song):
+/// what a line's needs need not say beside its age (the same list as Progress's `ADULT_HAS`).
+const ADULTE_A: &[&str] = &[
+    "ocarina",
+    "fairy ocarina",
+    "ocarina of time",
+    "ocarina des fées",
+    "ocarina du temps",
+    "song of time",
+    "chant du temps",
+    "zelda's lullaby",
+    "berceuse de zelda",
+    "saria's song",
+    "chant de saria",
+    "kokiri sword",
+    "épée kokiri",
+    "deku shield",
+    "bouclier mojo",
+    "goron bracelet",
+    "bracelet goron",
+    "kokiri emerald",
+    "émeraude kokiri",
+    "goron's ruby",
+    "rubis goron",
+    "zora's sapphire",
+    "saphir zora",
+];
+
+/// What fits on one line of a row (Progress: 60 characters).
+const BREF_MAX: usize = 60;
+
+/// A line's needs said short (Progress's `brief`): its first way (cut at « ou » / « or », after what is in brackets is
+/// taken off), without what an adult has already when it asks for an adult, then `sans_age`, then, past 60 characters,
+/// the first items and how many more. The detail keeps the whole text.
+pub fn bref(besoins: &str) -> String {
+    // what is in brackets off (« bombes (ou masse) » stays « bombes »)
+    let mut s = String::new();
+    let mut niveau = 0;
+    for c in besoins.chars() {
+        match c {
+            '(' => {
+                if niveau == 0 {
+                    s.truncate(s.trim_end().len());
+                }
+                niveau += 1;
+            }
+            ')' if niveau > 0 => niveau -= 1,
+            _ if niveau == 0 => s.push(c),
+            _ => {}
+        }
+    }
+    let s = s.split_whitespace().collect::<Vec<_>>().join(" ");
+    let fin = [" · ou ", " ou ", " · or ", " or "]
+        .iter()
+        .filter_map(|m| s.find(m))
+        .min()
+        .unwrap_or(s.len());
+    let voie = s[..fin].trim();
+    let age_at = voie.rfind(" · ");
+    let age = age_at.map_or("", |i| &voie[i..]);
+    if !matches!(age, " · adulte" | " · adult" | " · as an adult") {
+        return rangement::majuscule(&tenir(voie));
+    }
+    let objets: Vec<&str> = voie[..age_at.unwrap_or(0)]
+        .split(", ")
+        .filter(|x| !ADULTE_A.contains(&x.trim().to_lowercase().as_str()))
+        .collect();
+    let court = if objets.is_empty() {
+        age[" · ".len()..].to_string()
+    } else {
+        sans_age(&format!("{}{age}", objets.join(", "))).to_string()
+    };
+    rangement::majuscule(&tenir(&court))
+}
+
+/// `besoins` on one line: past `BREF_MAX`, the first items and « +N » for the rest (the age stays at the end).
+fn tenir(besoins: &str) -> String {
+    if besoins.chars().count() <= BREF_MAX {
+        return besoins.to_string();
+    }
+    let age_at = besoins.rfind(" · ");
+    let age = age_at.map_or("", |i| &besoins[i..]);
+    let objets: Vec<&str> = besoins[..age_at.unwrap_or(besoins.len())]
+        .split(", ")
+        .collect();
+    for n in (1..objets.len()).rev() {
+        let court = format!("{} +{}{age}", objets[..n].join(", "), objets.len() - n);
+        if court.chars().count() <= BREF_MAX {
+            return court;
+        }
+    }
+    besoins.to_string()
+}
+
 impl Catalogue {
     /// A chapter title, in the chosen language.
     pub fn chapitre(&self, i: usize) -> &str {
@@ -1395,6 +1489,48 @@ mod tests {
         );
         assert_eq!(sans_age("grappin · enfant"), "grappin · enfant");
         assert_eq!(sans_age("adulte"), "adulte");
+    }
+
+    /// Progress's test « a value cell says a line's needs short »: first way, nothing in brackets, nothing an adult has already.
+    #[test]
+    fn un_besoin_se_dit_court() {
+        assert_eq!(
+            bref("Ocarina · as an adult (to learn the Song of Storms)"),
+            "As an adult"
+        );
+        assert_eq!(
+            bref("ocarina · adulte (pour apprendre le chant des tempêtes)"),
+            "Adulte"
+        );
+        // the boots tell the age
+        assert_eq!(
+            bref("Song of Time, Iron Boots, Zora Tunic, Gerudo Pass · adult"),
+            "Iron Boots, Zora Tunic, Gerudo Pass"
+        );
+        assert_eq!(
+            bref("Zelda's Lullaby (on the boat), bombs, Lenses of Truth · as an adult"),
+            "Bombs, Lenses of Truth · as an adult"
+        );
+        assert_eq!(
+            bref("Goron Bracelet (or Gauntlets) · as an adult"),
+            "As an adult"
+        );
+        // a child needs the lullaby said
+        assert_eq!(
+            bref("bombs (or Bombchus, or Megaton Hammer), Zelda's Lullaby"),
+            "Bombs, Zelda's Lullaby"
+        );
+        assert_eq!(
+            bref("Boomerang (as a child) or Hookshot (as an adult)"),
+            "Boomerang"
+        );
+        // one line, and how many more
+        assert_eq!(
+            bref(
+                "Zelda's Lullaby, Saria's Song, Epona's Song, Sun's Song, Song of Time, Song of Storms"
+            ),
+            "Zelda's Lullaby, Saria's Song, Epona's Song, Sun's Song +2"
+        );
     }
 
     /// The same chest seen from two maps (« A/B »): either field makes it done ; « pas X » is the opposite of X.

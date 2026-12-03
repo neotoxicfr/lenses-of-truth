@@ -1,6 +1,6 @@
 [package]
 name = "lenses-of-truth"
-version = "0.4.1"
+version = "0.4.2"
 edition = "2024"
 description = "Lenses of Truth: live tracker of what is left to find in the latest save of the Zelda: Ocarina of Time remake (local, read only by default)"
 publish = false
