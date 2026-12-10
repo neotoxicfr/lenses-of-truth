@@ -98,8 +98,15 @@ It follows the most recent save. To follow another slot, click the slot name at 
 - **The header**: the save followed, when it was saved, hearts, magic, Skulltulas, rupees, where you are, and a gear
   for the settings; the bar under it says in words what is done, feasible now and not yet.
 - **Search**: by item, place or anything in the description.
-- **Settings** (the gear): language (Auto, English, French), updates, the save folder, and *Change
+- **Settings** (the gear): language (Auto, English, French), updates, network mode, the save folder, and *Change
   the save*.
+- **Network mode**: run a server on the machine playing Longshot and follow your saves live from another machine on the
+  network (default TCP port `24742`, read only unless *Change the save* / `--edition` is enabled on the server):
+  - **In the window**: open **Settings › Network** — click **Start server** on the Longshot machine (it displays its
+    network address `IP:24742`), then enter that address and click **Connect** on the remote machine.
+  - **From the command line**: run `lenses-of-truth-console --serve` (or `lenses-of-truth --serve`) on the Longshot
+    machine (optional `[ADDR]`, `--dossier PATH`, `--edition`), and `lenses-of-truth --connect IP:24742` (or
+    `lenses-of-truth-console --connect IP:24742`) on the remote machine.
 - **Change the save** (off by default, game closed only): a click on the mark of a feasible line ticks it in the save,
   as the game itself would: the reward or the content is given (rupees within your wallet, a Piece of Heart that
   makes a heart at four, a quest that moves on…), the same as the Longshot launcher does. There is no going back, and
@@ -112,7 +119,8 @@ The window remembers its place and size. Settings live in `lenses-of-truth-regla
 Windows, in `~/.config/lenses-of-truth/` on Linux (or next to the program, if a copy of the file is there).
 
 `lenses-of-truth-console` prints the same overview as text in a terminal, redrawn as you play (`--une-fois` for a
-single print, `--lignes N` for a longer list).
+single print, `--lignes N` for a longer list, `--serve [ADDR]` to share saves, `--connect HOST[:PORT]` to follow a
+remote server).
 
 ## FAQ
 
@@ -180,6 +188,7 @@ catalogue.tsv ─────┴──────────► what is feasib
 | Path | |
 |---|---|
 | `src/lib.rs` | Save and catalogue reading, done and feasible checks, settings |
+| `src/reseau.rs` | Network mode: TCP server on the Longshot machine and background polling client |
 | `src/rangement.rs` | The list: the story first, then area by area; Feasible, Left or All; the reward filter; each line's text |
 | `src/main.rs` | The window |
 | `src/theme.rs` | Longshot launcher look |

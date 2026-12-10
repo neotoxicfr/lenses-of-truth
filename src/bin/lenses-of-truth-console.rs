@@ -1,5 +1,5 @@
 //! lenses-of-truth-console: the progress of the most recent save, as text, redrawn in the terminal.
-//! Usage: `lenses-of-truth-console [--une-fois] [--lignes N] [--save PATH/progress.sav] [--catalogue PATH]`
+//! Usage: `lenses-of-truth-console [--une-fois] [--lignes N] [--save PATH/progress.sav] [--catalogue PATH] [--connect HOST[:PORT]] [--serve [ADDR] [--dossier PATH] [--edition]]`
 use lenses_of_truth::*;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -21,12 +21,14 @@ fn barre(a: usize, b: usize) -> String {
     "█".repeat(plein) + &"░".repeat(20 - plein)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn afficher(
     cat: &Catalogue,
     p: &Path,
     quand: SystemTime,
     s: &Save,
     faits: &[bool],
+    lieu: Option<&str>,
     recents: &[Recent],
     max_lignes: usize,
 ) -> String {
@@ -57,8 +59,7 @@ fn afficher(
         stat("PouchData.Item_Token_Gold.StockNum"),
         t("Rubis", "Rupees"),
         stat("PlayerStatus.CurrentRupee"),
-        lieu_du_jeu(p, cat)
-            .map(|l| format!(" · {} {}", t("Lieu :", "Location:"), cat.nom_lieu(&l)))
+        lieu.map(|l| format!(" · {} {}", t("Lieu :", "Location:"), cat.nom_lieu(l)))
             .unwrap_or_default()
     );
     o += &format!(
@@ -219,11 +220,22 @@ fn preparer_console() {}
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let valeur = |nom: &str| {
+    let valeur_str = |nom: &str| {
         args.iter()
             .position(|a| a == nom)
             .and_then(|i| args.get(i + 1))
-            .map(PathBuf::from)
+            .cloned()
+    };
+    let valeur = |nom: &str| valeur_str(nom).map(PathBuf::from);
+    let drapeau_opt = |noms: &[&str]| {
+        args.iter()
+            .position(|a| noms.contains(&a.as_str()))
+            .map(|i| {
+                args.get(i + 1)
+                    .filter(|v| !v.starts_with("--"))
+                    .cloned()
+                    .unwrap_or_default()
+            })
     };
     let une_fois = args.iter().any(|a| a == "--une-fois");
     let fixe = valeur("--save");
@@ -236,11 +248,83 @@ fn main() {
         std::process::exit(2);
     });
     preparer_console();
-    let mut suivi = Suivi::new(cat, fixe);
+
+    // Headless server mode: runs on the machine with Longshot
+    if let Some(ecoute) = drapeau_opt(&["--serve", "--server"]) {
+        let dossier = valeur("--dossier").or_else(lire_reglage_dossier);
+        let edition = args.iter().any(|a| a == "--edition" || a == "--allow-edit");
+        let serveur = reseau::Serveur::demarrer(&ecoute, cat, dossier, fixe, edition)
+            .unwrap_or_else(|e| {
+                eprintln!(
+                    "{} {}",
+                    t("Serveur impossible :", "Cannot start server:"),
+                    e
+                );
+                std::process::exit(2);
+            });
+        let addr = serveur.adresse();
+        println!(
+            "Lenses of Truth · {} {}",
+            t("serveur en écoute sur", "server listening on"),
+            addr
+        );
+        if let Some(ip) = reseau::adresse_locale() {
+            println!(
+                "  {} {}:{}",
+                t("Adresse réseau :", "Network address:"),
+                ip,
+                addr.port()
+            );
+        }
+        println!(
+            "  {}",
+            if edition {
+                t(
+                    "Modification à distance activée (--edition)",
+                    "Remote editing enabled (--edition)",
+                )
+            } else {
+                t(
+                    "Lecture seule (ajoute --edition pour autoriser la modification à distance)",
+                    "Read only (add --edition to allow remote editing)",
+                )
+            }
+        );
+        loop {
+            std::thread::sleep(Duration::from_secs(1));
+        }
+    }
+
+    let mut suivi = Suivi::new(cat, fixe.clone());
+    let cible = valeur_str("--connect").or_else(|| {
+        if fixe.is_some() || args.iter().any(|a| a == "--local") {
+            None
+        } else {
+            lire_reglage("serveur")
+        }
+    });
+    if let Some(addr) = cible {
+        suivi.connecter(Some(addr));
+        if une_fois && let Some(c) = suivi.distant() {
+            c.attendre_premier(Duration::from_secs(5));
+        }
+    }
+
     loop {
         suivi.tick();
         match &suivi.actuel {
             None if une_fois => {
+                if let Some(c) = suivi.distant()
+                    && let reseau::StatutClient::Erreur(err) = c.statut()
+                {
+                    eprintln!(
+                        "{} ({}) : {}",
+                        t("connexion impossible", "connection failed"),
+                        c.adresse(),
+                        err
+                    );
+                    std::process::exit(1);
+                }
                 eprintln!(
                     "{}",
                     t(
@@ -250,13 +334,35 @@ fn main() {
                 );
                 std::process::exit(1);
             }
-            None => print!(
-                "\x1b[H\x1b[J{}",
-                t(
-                    "En attente d'une sauvegarde de Longshot…",
-                    "Waiting for a Longshot save…"
-                )
-            ),
+            None => {
+                let attente = match suivi.distant() {
+                    Some(c) => match c.statut() {
+                        reseau::StatutClient::Connexion => {
+                            format!("{} {}…", t("Connexion à", "Connecting to"), c.adresse())
+                        }
+                        reseau::StatutClient::Connecte => format!(
+                            "{} ({})…",
+                            t(
+                                "En attente d'une sauvegarde de Longshot",
+                                "Waiting for a Longshot save"
+                            ),
+                            c.adresse()
+                        ),
+                        reseau::StatutClient::Erreur(err) => format!(
+                            "{} ({}) : {}",
+                            t("Erreur réseau", "Network error"),
+                            c.adresse(),
+                            err
+                        ),
+                    },
+                    None => t(
+                        "En attente d'une sauvegarde de Longshot…",
+                        "Waiting for a Longshot save…",
+                    )
+                    .to_string(),
+                };
+                print!("\x1b[H\x1b[J{}", attente);
+            }
             Some(e) => {
                 let texte = afficher(
                     &suivi.cat,
@@ -264,6 +370,7 @@ fn main() {
                     e.quand,
                     &e.save,
                     &e.faits,
+                    e.lieu.as_deref(),
                     &suivi.recents,
                     max_lignes,
                 );
