@@ -12,6 +12,7 @@
 
 pub mod maj;
 pub mod rangement;
+pub mod reseau;
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -505,6 +506,7 @@ pub fn lire_catalogue(texte: &str, origine: &str) -> Result<Catalogue, String> {
     Ok(c)
 }
 
+#[derive(Clone)]
 pub struct Save {
     pub vals: HashMap<u32, u32>,
     pub cles: HashSet<u64>,
@@ -827,21 +829,23 @@ pub fn jeu_ouvert() -> bool {
     }
 }
 
+/// Normalises path separators to `/` so paths sent across Windows and Linux keep their slot components.
+pub(crate) fn normaliser_chemin(p: &Path) -> String {
+    p.to_string_lossy().replace('\\', "/")
+}
+
 /// A slot, whatever copy of it was read: its folder with « save-work » read as « save » (the game writes the same
 /// slot to both), so two profiles or accounts with a `slot_00` each stay apart.
-fn identite_slot(p: &Path) -> String {
-    p.parent()
-        .map(|d| {
-            d.components()
-                .map(|c| match c.as_os_str().to_str() {
-                    Some("save-work") => std::ffi::OsStr::new("save"),
-                    _ => c.as_os_str(),
-                })
-                .collect::<PathBuf>()
-        })
-        .unwrap_or_default()
-        .to_string_lossy()
-        .into_owned()
+pub(crate) fn identite_slot(p: &Path) -> String {
+    let normalise = normaliser_chemin(p);
+    let mut parts: Vec<&str> = normalise.split('/').collect();
+    parts.pop(); // drop progress.sav
+    for part in &mut parts {
+        if *part == "save-work" {
+            *part = "save";
+        }
+    }
+    parts.join("/")
 }
 
 pub fn fait(e: &Element, s: &Save) -> bool {
@@ -1201,6 +1205,15 @@ pub fn charger_catalogue(donne: Option<PathBuf>) -> Result<Catalogue, String> {
     }
 }
 
+/// A save slot entry shown in the slot picker (local or fetched from a remote server).
+#[derive(Clone, Debug)]
+pub struct Emplacement {
+    pub cle: String,
+    pub chemin: PathBuf,
+    pub date: Option<u64>,
+    pub lieu: Option<String>,
+}
+
 /// The save shown: its file, when it was written, what it holds and what is done (one boolean per item).
 pub struct Etat {
     pub chemin: PathBuf,
@@ -1210,7 +1223,7 @@ pub struct Etat {
     pub lieu: Option<String>, // where Link is, from the caption.sav of the same slot
 }
 
-/// Follows the most recent save (or the given one): `tick` reads it again when it changes and notes what was just done.
+/// Follows the most recent save (or the given one, or a remote server): `tick` reads it again when it changes and notes what was just done.
 pub struct Suivi {
     pub cat: Catalogue,
     pub actuel: Option<Etat>,
@@ -1223,11 +1236,13 @@ pub struct Suivi {
     avant: HashMap<String, Vec<bool>>, // per slot: what was done at the last read
     vu: Option<(PathBuf, SystemTime, u64)>,
     dates: HashMap<PathBuf, u64>, // per slot: the caption's last date read, while the game rewrites it
+    client: Option<reseau::Client>,
+    rev_reseau: u64,
 }
 
 /// `date_vignette`, but a caption.sav the game is rewriting (there, unreadable) keeps the date last read for it: the
 /// slot does not drop below the others for one round. Only a missing caption.sav has no date.
-fn date_retenue(dates: &mut HashMap<PathBuf, u64>, p: &Path) -> Option<u64> {
+pub(crate) fn date_retenue(dates: &mut HashMap<PathBuf, u64>, p: &Path) -> Option<u64> {
     match date_vignette(p) {
         Some(d) => {
             dates.insert(p.to_path_buf(), d);
@@ -1236,6 +1251,81 @@ fn date_retenue(dates: &mut HashMap<PathBuf, u64>, p: &Path) -> Option<u64> {
         None if p.with_file_name("caption.sav").is_file() => dates.get(p).copied(),
         None => None,
     }
+}
+
+/// Ticks item `k` in `chemin` (and its twin in save/save-work), game closed, after copying both to
+/// `lenses-of-truth-copies`. Shared between local `Suivi::cocher` and `reseau::Serveur`.
+pub(crate) fn cocher_fichier(cat: &Catalogue, k: usize, chemin: &Path) -> Result<String, String> {
+    if jeu_ouvert() {
+        return Err(t(
+            "Ferme le jeu avant de modifier la sauvegarde : il écrirait la sienne par-dessus.",
+            "Close the game before changing the save: it would write its own over it.",
+        )
+        .into());
+    }
+    let element = cat.elements.get(k).ok_or("?")?;
+    let apres = completer(&fs::read(chemin).map_err(|x| x.to_string())?, element)?;
+    let copies = fichier_reglages()
+        .ok_or("?")?
+        .with_file_name("lenses-of-truth-copies");
+    fs::create_dir_all(&copies).map_err(|x| x.to_string())?;
+    let quand = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis());
+    // the slot as shown, and its twin in the other folder (save <-> save-work), each once
+    let jumeau: PathBuf = chemin
+        .components()
+        .map(|c| match c.as_os_str().to_str() {
+            Some("save") => std::ffi::OsStr::new("save-work"),
+            Some("save-work") => std::ffi::OsStr::new("save"),
+            _ => c.as_os_str(),
+        })
+        .collect();
+    let mut cibles = vec![chemin.to_path_buf()];
+    if jumeau != chemin && jumeau.is_file() {
+        cibles.push(jumeau);
+    }
+    // 1. every file read and copied before any is replaced
+    for p in &cibles {
+        let avant = fs::read(p).map_err(|x| x.to_string())?;
+        let slot = p
+            .parent()
+            .and_then(|d| d.file_name())
+            .map_or("slot".into(), |n| n.to_string_lossy());
+        let travail = if p.components().any(|c| c.as_os_str() == "save-work") {
+            "save-work"
+        } else {
+            "save"
+        };
+        copie_neuve(&copies, &format!("{quand}-{slot}-{travail}"), &avant)?;
+    }
+    // 2. then each replaced
+    let mut changes: Vec<String> = vec![];
+    for p in &cibles {
+        let tmp = p.with_extension("sav.lenses");
+        if let Err(x) = fs::write(&tmp, &apres).and_then(|_| fs::rename(&tmp, p)) {
+            let _ = fs::remove_file(&tmp);
+            if changes.is_empty() {
+                return Err(x.to_string());
+            }
+            return Err(format!(
+                "{} {} ; {} {} : {x}",
+                t("modifiée :", "changed:"),
+                changes.join(", "),
+                t("pas modifiée :", "not changed:"),
+                p.display()
+            ));
+        }
+        changes.push(p.display().to_string());
+    }
+    Ok(format!(
+        "{} {}",
+        t(
+            "Sauvegarde modifiée ; copie d'avant dans",
+            "Save changed; the copy from before is in"
+        ),
+        copies.display()
+    ))
 }
 
 impl Suivi {
@@ -1250,6 +1340,31 @@ impl Suivi {
             avant: HashMap::new(),
             vu: None,
             dates: HashMap::new(),
+            client: None,
+            rev_reseau: 0,
+        }
+    }
+
+    /// Switches between remote network mode (`Some(addr)`) and local mode (`None`).
+    pub fn connecter(&mut self, adresse: Option<String>) {
+        self.actuel = None;
+        self.vu = None;
+        self.rev_reseau = 0;
+        self.client = adresse
+            .filter(|a| !a.trim().is_empty())
+            .map(|a| reseau::Client::demarrer(a, self.slot.clone()));
+    }
+
+    /// The active network client, if in remote mode.
+    pub fn distant(&self) -> Option<&reseau::Client> {
+        self.client.as_ref()
+    }
+
+    /// Updates the chosen slot filter (for both local and remote modes).
+    pub fn definir_slot(&mut self, slot: Option<String>) {
+        self.slot = slot.clone();
+        if let Some(c) = &self.client {
+            c.definir_slot(slot);
         }
     }
 
@@ -1260,13 +1375,6 @@ impl Suivi {
     /// each through a temporary file. A failure after the first replacement says which file changed. Says where the
     /// copies went.
     pub fn cocher(&mut self, k: usize, montre: &Path) -> Result<String, String> {
-        if jeu_ouvert() {
-            return Err(t(
-                "Ferme le jeu avant de modifier la sauvegarde : il écrirait la sienne par-dessus.",
-                "Close the game before changing the save: it would write its own over it.",
-            )
-            .into());
-        }
         let e = self.actuel.as_ref().ok_or("?")?;
         if e.chemin != montre {
             return Err(t(
@@ -1275,72 +1383,13 @@ impl Suivi {
             )
             .into());
         }
-        let element = self.cat.elements.get(k).ok_or("?")?;
-        let apres = completer(&fs::read(&e.chemin).map_err(|x| x.to_string())?, element)?;
-        let copies = fichier_reglages()
-            .ok_or("?")?
-            .with_file_name("lenses-of-truth-copies");
-        fs::create_dir_all(&copies).map_err(|x| x.to_string())?;
-        let quand = SystemTime::now()
-            .duration_since(SystemTime::UNIX_EPOCH)
-            .map_or(0, |d| d.as_millis());
-        // the slot as shown, and its twin in the other folder (save <-> save-work), each once
-        let jumeau: PathBuf = e
-            .chemin
-            .components()
-            .map(|c| match c.as_os_str().to_str() {
-                Some("save") => std::ffi::OsStr::new("save-work"),
-                Some("save-work") => std::ffi::OsStr::new("save"),
-                _ => c.as_os_str(),
-            })
-            .collect();
-        let mut cibles = vec![e.chemin.clone()];
-        if jumeau != e.chemin && jumeau.is_file() {
-            cibles.push(jumeau);
+        if let Some(client) = &self.client {
+            return client.cocher(k, montre);
         }
-        // 1. every file read and copied before any is replaced
-        for p in &cibles {
-            let avant = fs::read(p).map_err(|x| x.to_string())?;
-            let slot = p
-                .parent()
-                .and_then(|d| d.file_name())
-                .map_or("slot".into(), |n| n.to_string_lossy());
-            let travail = if p.components().any(|c| c.as_os_str() == "save-work") {
-                "save-work"
-            } else {
-                "save"
-            };
-            copie_neuve(&copies, &format!("{quand}-{slot}-{travail}"), &avant)?;
-        }
-        // 2. then each replaced; the cached reading is dropped as soon as one file changed
-        let mut changes: Vec<String> = vec![];
-        for p in &cibles {
-            let tmp = p.with_extension("sav.lenses");
-            if let Err(x) = fs::write(&tmp, &apres).and_then(|_| fs::rename(&tmp, p)) {
-                let _ = fs::remove_file(&tmp);
-                if changes.is_empty() {
-                    return Err(x.to_string());
-                }
-                self.vu = None;
-                return Err(format!(
-                    "{} {} ; {} {} : {x}",
-                    t("modifiée :", "changed:"),
-                    changes.join(", "),
-                    t("pas modifiée :", "not changed:"),
-                    p.display()
-                ));
-            }
-            self.vu = None;
-            changes.push(p.display().to_string());
-        }
-        Ok(format!(
-            "{} {}",
-            t(
-                "Sauvegarde modifiée ; copie d'avant dans",
-                "Save changed; the copy from before is in"
-            ),
-            copies.display()
-        ))
+        let chemin = e.chemin.clone();
+        let res = cocher_fichier(&self.cat, k, &chemin);
+        self.vu = None;
+        res
     }
 
     /// The progress.sav files followed: those of the chosen slot (both copies, save and save-work) when it is still
@@ -1359,28 +1408,84 @@ impl Suivi {
         if siens.is_empty() { tous } else { siens }
     }
 
-    /// Every slot found, the most recent first: (key for `slot`, its most recent copy, the date the game wrote).
-    pub fn emplacements(&self) -> Vec<(String, PathBuf, Option<u64>)> {
-        let mut out: Vec<(String, PathBuf, Option<u64>)> = vec![];
+    /// Every slot found, the most recent first: key for `slot`, most recent copy, date the game wrote, and location.
+    pub fn emplacements(&self) -> Vec<Emplacement> {
+        if let Some(client) = &self.client {
+            return client.emplacements();
+        }
+        let mut out: Vec<Emplacement> = vec![];
         let tous = match &self.dossier {
             Some(d) => progress_dans(d),
             None => candidats(),
         };
         for p in tous {
             let (cle, d) = (identite_slot(&p), date_vignette(&p));
-            match out.iter_mut().find(|e| e.0 == cle) {
-                Some(e) if d > e.2 => (e.1, e.2) = (p, d),
+            match out.iter_mut().find(|e| e.cle == cle) {
+                Some(e) if d > e.date => {
+                    e.lieu = lieu_du_jeu(&p, &self.cat);
+                    e.chemin = p;
+                    e.date = d;
+                }
                 Some(_) => {}
-                None => out.push((cle, p, d)),
+                None => {
+                    let lieu = lieu_du_jeu(&p, &self.cat);
+                    out.push(Emplacement {
+                        cle,
+                        chemin: p,
+                        date: d,
+                        lieu,
+                    });
+                }
             }
         }
-        out.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| a.1.cmp(&b.1)));
+        out.sort_by(|a, b| b.date.cmp(&a.date).then_with(|| a.chemin.cmp(&b.chemin)));
         out
+    }
+
+    fn appliquer_save(
+        &mut self,
+        chemin: PathBuf,
+        quand: SystemTime,
+        save: Save,
+        lieu: Option<String>,
+    ) {
+        let faits: Vec<bool> = self.cat.elements.iter().map(|e| fait(e, &save)).collect();
+        let cle = identite_slot(&chemin);
+        if let Some(prec) = self.avant.get(&cle) {
+            for (k, (&f, &g)) in faits.iter().zip(prec).enumerate() {
+                if f && !g {
+                    self.recents.push(Recent { element: k });
+                }
+            }
+            self.recents.drain(..self.recents.len().saturating_sub(20));
+        }
+        self.avant.insert(cle, faits.clone());
+        self.actuel = Some(Etat {
+            chemin,
+            quand,
+            save,
+            faits,
+            lieu,
+        });
     }
 
     /// Reads again if the most recent save changed; true if the display must change. A file the game is still
     /// writing (unreadable) is read at the next round; the previous state stays on screen.
     pub fn tick(&mut self) -> bool {
+        if let Some(client) = &self.client {
+            let Some(recu) = client.prendre_si_nouveau(&mut self.rev_reseau) else {
+                return false;
+            };
+            match recu {
+                Some(s) => {
+                    self.appliquer_save(s.chemin, s.quand, s.save, s.lieu);
+                    return true;
+                }
+                None => {
+                    return self.actuel.take().is_some();
+                }
+            }
+        }
         let plus_recent = match &self.fixe {
             Some(p) => date(p).map(|d| (p.clone(), d)),
             None => self
@@ -1408,26 +1513,9 @@ impl Suivi {
             }
             return false;
         };
-        let faits: Vec<bool> = self.cat.elements.iter().map(|e| fait(e, &save)).collect();
-        let cle = identite_slot(&p);
-        if let Some(prec) = self.avant.get(&cle) {
-            for (k, (&f, &g)) in faits.iter().zip(prec).enumerate() {
-                if f && !g {
-                    self.recents.push(Recent { element: k });
-                }
-            }
-            self.recents.drain(..self.recents.len().saturating_sub(20));
-        }
-        self.avant.insert(cle, faits.clone());
         self.vu = Some((p.clone(), t, taille));
         let lieu = lieu_du_jeu(&p, &self.cat);
-        self.actuel = Some(Etat {
-            chemin: p,
-            quand: t,
-            save,
-            faits,
-            lieu,
-        });
+        self.appliquer_save(p, t, save, lieu);
         true
     }
 
@@ -1873,15 +1961,19 @@ mod tests {
         s.slot = None;
         let liste = s.emplacements();
         assert_eq!(liste.len(), 2);
-        assert!(liste[0].1.ends_with("save-work/acc/slot_00/progress.sav"));
-        assert!(liste[1].1.ends_with("save/acc/slot_05/progress.sav"));
+        assert!(
+            liste[0]
+                .chemin
+                .ends_with("save-work/acc/slot_00/progress.sav")
+        );
+        assert!(liste[1].chemin.ends_with("save/acc/slot_05/progress.sav"));
         assert_eq!(s.fichiers().len(), 3);
-        s.slot = Some(liste[1].0.clone());
-        assert_eq!(s.fichiers(), [liste[1].1.clone()]);
+        s.slot = Some(liste[1].cle.clone());
+        assert_eq!(s.fichiers(), [liste[1].chemin.clone()]);
         s.slot = Some("ailleurs".into());
         assert_eq!(s.fichiers().len(), 3);
         if !anglais() {
-            assert_eq!(texte_date(liste[0].2.unwrap()), "29/11/2026 21:05");
+            assert_eq!(texte_date(liste[0].date.unwrap()), "29/11/2026 21:05");
         }
     }
 
