@@ -21,12 +21,14 @@ fn barre(a: usize, b: usize) -> String {
     "█".repeat(plein) + &"░".repeat(20 - plein)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn afficher(
     cat: &Catalogue,
     p: &Path,
     quand: SystemTime,
     s: &Save,
     faits: &[bool],
+    lieu: Option<&str>,
     recents: &[Recent],
     max_lignes: usize,
 ) -> String {
@@ -57,8 +59,7 @@ fn afficher(
         stat("PouchData.Item_Token_Gold.StockNum"),
         t("Rubis", "Rupees"),
         stat("PlayerStatus.CurrentRupee"),
-        lieu_du_jeu(p, cat)
-            .map(|l| format!(" · {} {}", t("Lieu :", "Location:"), cat.nom_lieu(&l)))
+        lieu.map(|l| format!(" · {} {}", t("Lieu :", "Location:"), cat.nom_lieu(l)))
             .unwrap_or_default()
     );
     o += &format!(
@@ -264,6 +265,7 @@ fn main() {
                     e.quand,
                     &e.save,
                     &e.faits,
+                    e.lieu.as_deref(),
                     &suivi.recents,
                     max_lignes,
                 );

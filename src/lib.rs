@@ -505,6 +505,7 @@ pub fn lire_catalogue(texte: &str, origine: &str) -> Result<Catalogue, String> {
     Ok(c)
 }
 
+#[derive(Clone)]
 pub struct Save {
     pub vals: HashMap<u32, u32>,
     pub cles: HashSet<u64>,
@@ -544,8 +545,9 @@ pub fn lire_save(d: &[u8]) -> Option<Save> {
     // of the file: a file cut before it, or whose list is still zeros, is still being written (None, read again later)
     let mut p = debut_cles.filter(|&p| p >= fin)?;
     loop {
-        let k = u64::from_le_bytes(d.get(p..p + 8)?.try_into().ok()?);
-        p += 8;
+        let fin_k = p.checked_add(8)?;
+        let k = u64::from_le_bytes(d.get(p..fin_k)?.try_into().ok()?);
+        p = fin_k;
         if k == 0 {
             break;
         }
@@ -829,19 +831,16 @@ pub fn jeu_ouvert() -> bool {
 
 /// A slot, whatever copy of it was read: its folder with « save-work » read as « save » (the game writes the same
 /// slot to both), so two profiles or accounts with a `slot_00` each stay apart.
-fn identite_slot(p: &Path) -> String {
-    p.parent()
-        .map(|d| {
-            d.components()
-                .map(|c| match c.as_os_str().to_str() {
-                    Some("save-work") => std::ffi::OsStr::new("save"),
-                    _ => c.as_os_str(),
-                })
-                .collect::<PathBuf>()
-        })
-        .unwrap_or_default()
-        .to_string_lossy()
-        .into_owned()
+pub(crate) fn identite_slot(p: &Path) -> String {
+    let normalise = p.to_string_lossy().replace('\\', "/");
+    let mut parts: Vec<&str> = normalise.split('/').collect();
+    parts.pop(); // drop progress.sav
+    for part in &mut parts {
+        if *part == "save-work" {
+            *part = "save";
+        }
+    }
+    parts.join("/")
 }
 
 pub fn fait(e: &Element, s: &Save) -> bool {
@@ -1201,6 +1200,15 @@ pub fn charger_catalogue(donne: Option<PathBuf>) -> Result<Catalogue, String> {
     }
 }
 
+/// A save slot entry shown in the slot picker.
+#[derive(Clone, Debug)]
+pub struct Emplacement {
+    pub cle: String,
+    pub chemin: PathBuf,
+    pub date: Option<u64>,
+    pub lieu: Option<String>,
+}
+
 /// The save shown: its file, when it was written, what it holds and what is done (one boolean per item).
 pub struct Etat {
     pub chemin: PathBuf,
@@ -1359,23 +1367,62 @@ impl Suivi {
         if siens.is_empty() { tous } else { siens }
     }
 
-    /// Every slot found, the most recent first: (key for `slot`, its most recent copy, the date the game wrote).
-    pub fn emplacements(&self) -> Vec<(String, PathBuf, Option<u64>)> {
-        let mut out: Vec<(String, PathBuf, Option<u64>)> = vec![];
+    /// Every slot found, the most recent first: key for `slot`, most recent copy, date the game wrote, and location.
+    pub fn emplacements(&self) -> Vec<Emplacement> {
+        let mut out: Vec<Emplacement> = vec![];
         let tous = match &self.dossier {
             Some(d) => progress_dans(d),
             None => candidats(),
         };
         for p in tous {
             let (cle, d) = (identite_slot(&p), date_vignette(&p));
-            match out.iter_mut().find(|e| e.0 == cle) {
-                Some(e) if d > e.2 => (e.1, e.2) = (p, d),
+            match out.iter_mut().find(|e| e.cle == cle) {
+                Some(e) if d > e.date => {
+                    e.lieu = lieu_du_jeu(&p, &self.cat);
+                    e.chemin = p;
+                    e.date = d;
+                }
                 Some(_) => {}
-                None => out.push((cle, p, d)),
+                None => {
+                    let lieu = lieu_du_jeu(&p, &self.cat);
+                    out.push(Emplacement {
+                        cle,
+                        chemin: p,
+                        date: d,
+                        lieu,
+                    });
+                }
             }
         }
-        out.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| a.1.cmp(&b.1)));
+        out.sort_by(|a, b| b.date.cmp(&a.date).then_with(|| a.chemin.cmp(&b.chemin)));
         out
+    }
+
+    fn appliquer_save(
+        &mut self,
+        cle: String,
+        chemin: PathBuf,
+        quand: SystemTime,
+        save: Save,
+        lieu: Option<String>,
+    ) {
+        let faits: Vec<bool> = self.cat.elements.iter().map(|e| fait(e, &save)).collect();
+        if let Some(prec) = self.avant.get(&cle) {
+            for (k, (&f, &g)) in faits.iter().zip(prec).enumerate() {
+                if f && !g {
+                    self.recents.push(Recent { element: k });
+                }
+            }
+            self.recents.drain(..self.recents.len().saturating_sub(20));
+        }
+        self.avant.insert(cle, faits.clone());
+        self.actuel = Some(Etat {
+            chemin,
+            quand,
+            save,
+            faits,
+            lieu,
+        });
     }
 
     /// Reads again if the most recent save changed; true if the display must change. A file the game is still
@@ -1408,26 +1455,10 @@ impl Suivi {
             }
             return false;
         };
-        let faits: Vec<bool> = self.cat.elements.iter().map(|e| fait(e, &save)).collect();
-        let cle = identite_slot(&p);
-        if let Some(prec) = self.avant.get(&cle) {
-            for (k, (&f, &g)) in faits.iter().zip(prec).enumerate() {
-                if f && !g {
-                    self.recents.push(Recent { element: k });
-                }
-            }
-            self.recents.drain(..self.recents.len().saturating_sub(20));
-        }
-        self.avant.insert(cle, faits.clone());
         self.vu = Some((p.clone(), t, taille));
         let lieu = lieu_du_jeu(&p, &self.cat);
-        self.actuel = Some(Etat {
-            chemin: p,
-            quand: t,
-            save,
-            faits,
-            lieu,
-        });
+        let cle = identite_slot(&p);
+        self.appliquer_save(cle, p, t, save, lieu);
         true
     }
 
@@ -1873,15 +1904,19 @@ mod tests {
         s.slot = None;
         let liste = s.emplacements();
         assert_eq!(liste.len(), 2);
-        assert!(liste[0].1.ends_with("save-work/acc/slot_00/progress.sav"));
-        assert!(liste[1].1.ends_with("save/acc/slot_05/progress.sav"));
+        assert!(
+            liste[0]
+                .chemin
+                .ends_with("save-work/acc/slot_00/progress.sav")
+        );
+        assert!(liste[1].chemin.ends_with("save/acc/slot_05/progress.sav"));
         assert_eq!(s.fichiers().len(), 3);
-        s.slot = Some(liste[1].0.clone());
-        assert_eq!(s.fichiers(), [liste[1].1.clone()]);
+        s.slot = Some(liste[1].cle.clone());
+        assert_eq!(s.fichiers(), [liste[1].chemin.clone()]);
         s.slot = Some("ailleurs".into());
         assert_eq!(s.fichiers().len(), 3);
         if !anglais() {
-            assert_eq!(texte_date(liste[0].2.unwrap()), "29/11/2026 21:05");
+            assert_eq!(texte_date(liste[0].date.unwrap()), "29/11/2026 21:05");
         }
     }
 

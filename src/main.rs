@@ -216,23 +216,26 @@ impl eframe::App for Appli {
                                 ui.close();
                             }
                             ui.separator();
-                            for (cle, p, d) in s.emplacements() {
-                                let lieu = lieu_du_jeu(&p, cat)
-                                    .map(|l| format!(" · {}", cat.nom_lieu(&l)))
+                            for emp in s.emplacements() {
+                                let lieu = emp
+                                    .lieu
+                                    .as_deref()
+                                    .map(|l| format!(" · {}", cat.nom_lieu(l)))
                                     .unwrap_or_default();
-                                let quand = d
+                                let quand = emp
+                                    .date
                                     .map(|d| format!(" · {}", texte_date(d)))
                                     .unwrap_or_default();
-                                let texte = format!("{}{lieu}{quand}", numero_slot(&p));
+                                let texte = format!("{}{lieu}{quand}", numero_slot(&emp.chemin));
                                 if ui
                                     .selectable_label(
-                                        s.slot.as_deref() == Some(cle.as_str()),
+                                        s.slot.as_deref() == Some(emp.cle.as_str()),
                                         texte,
                                     )
-                                    .on_hover_text(p.display().to_string())
+                                    .on_hover_text(emp.chemin.display().to_string())
                                     .clicked()
                                 {
-                                    *slot_choisi = Some(Some(cle));
+                                    *slot_choisi = Some(Some(emp.cle));
                                     ui.close();
                                 }
                             }
