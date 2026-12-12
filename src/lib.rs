@@ -12,6 +12,7 @@
 
 pub mod maj;
 pub mod rangement;
+pub mod reseau;
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -1200,7 +1201,7 @@ pub fn charger_catalogue(donne: Option<PathBuf>) -> Result<Catalogue, String> {
     }
 }
 
-/// A save slot entry shown in the slot picker.
+/// A save slot entry shown in the slot picker (local or fetched from a remote server).
 #[derive(Clone, Debug)]
 pub struct Emplacement {
     pub cle: String,
@@ -1218,7 +1219,7 @@ pub struct Etat {
     pub lieu: Option<String>, // where Link is, from the caption.sav of the same slot
 }
 
-/// Follows the most recent save (or the given one): `tick` reads it again when it changes and notes what was just done.
+/// Follows the most recent save (or the given one, or a remote server): `tick` reads it again when it changes and notes what was just done.
 pub struct Suivi {
     pub cat: Catalogue,
     pub actuel: Option<Etat>,
@@ -1231,6 +1232,8 @@ pub struct Suivi {
     avant: HashMap<String, Vec<bool>>, // per slot: what was done at the last read
     vu: Option<(PathBuf, SystemTime, u64)>,
     dates: HashMap<PathBuf, u64>, // per slot: the caption's last date read, while the game rewrites it
+    client: Option<reseau::Client>,
+    rev_reseau: u64,
 }
 
 /// `date_vignette`, but a caption.sav the game is rewriting (there, unreadable) keeps the date last read for it: the
@@ -1258,6 +1261,31 @@ impl Suivi {
             avant: HashMap::new(),
             vu: None,
             dates: HashMap::new(),
+            client: None,
+            rev_reseau: 0,
+        }
+    }
+
+    /// Switches between remote network mode (`Some((addr, token))`) and local mode (`None`).
+    pub fn connecter(&mut self, cible: Option<(String, String)>) {
+        self.actuel = None;
+        self.vu = None;
+        self.rev_reseau = 0;
+        self.client = cible
+            .filter(|(a, _)| !a.trim().is_empty())
+            .map(|(a, j)| reseau::Client::demarrer(a, j, self.slot.clone()));
+    }
+
+    /// The active network client, if in remote mode.
+    pub fn distant(&self) -> Option<&reseau::Client> {
+        self.client.as_ref()
+    }
+
+    /// Updates the chosen slot filter (for both local and remote modes).
+    pub fn definir_slot(&mut self, slot: Option<String>) {
+        self.slot = slot.clone();
+        if let Some(c) = &self.client {
+            c.definir_slot(slot);
         }
     }
 
@@ -1268,6 +1296,13 @@ impl Suivi {
     /// each through a temporary file. A failure after the first replacement says which file changed. Says where the
     /// copies went.
     pub fn cocher(&mut self, k: usize, montre: &Path) -> Result<String, String> {
+        if self.client.is_some() {
+            return Err(t(
+                "le mode réseau est en lecture seule",
+                "network mode is read only",
+            )
+            .into());
+        }
         if jeu_ouvert() {
             return Err(t(
                 "Ferme le jeu avant de modifier la sauvegarde : il écrirait la sienne par-dessus.",
@@ -1369,6 +1404,9 @@ impl Suivi {
 
     /// Every slot found, the most recent first: key for `slot`, most recent copy, date the game wrote, and location.
     pub fn emplacements(&self) -> Vec<Emplacement> {
+        if let Some(client) = &self.client {
+            return client.emplacements();
+        }
         let mut out: Vec<Emplacement> = vec![];
         let tous = match &self.dossier {
             Some(d) => progress_dans(d),
@@ -1428,6 +1466,20 @@ impl Suivi {
     /// Reads again if the most recent save changed; true if the display must change. A file the game is still
     /// writing (unreadable) is read at the next round; the previous state stays on screen.
     pub fn tick(&mut self) -> bool {
+        if let Some(client) = &self.client {
+            let Some(recu) = client.prendre_si_nouveau(&mut self.rev_reseau) else {
+                return false;
+            };
+            match recu {
+                Some(s) => {
+                    self.appliquer_save(s.cle, s.chemin, s.quand, s.save, s.lieu);
+                    return true;
+                }
+                None => {
+                    return self.actuel.take().is_some();
+                }
+            }
+        }
         let plus_recent = match &self.fixe {
             Some(p) => date(p).map(|d| (p.clone(), d)),
             None => self
