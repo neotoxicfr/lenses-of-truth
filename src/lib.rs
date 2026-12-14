@@ -73,6 +73,7 @@ pub const GENRES: &[(&str, &str, &str)] = &[
     ("jeu", "Mini-jeux", "Minigames"),
     ("echange", "Échanges", "Trades"),
     ("coffre", "Coffres", "Chests"),
+    ("boss", "Boss", "Bosses"),
     ("coeur", "Fragments de cœur", "Pieces of Heart"),
     ("fee", "Grandes fées", "Great Fairies"),
     ("haricot", "Haricots magiques", "Magic beans"),
@@ -91,6 +92,22 @@ impl Element {
     /// The name of its kind, in the chosen language.
     pub fn nom_genre(&self) -> &'static str {
         GENRES.get(self.rang_genre()).map_or("?", |g| t(g.1, g.2))
+    }
+    /// The name where nothing beside it says its kind (the list of items just done): the catalogue's names of a
+    /// chest, a Piece of Heart, a Heart Container, a Great Fairy, a magic bean, a Gold Skulltula or a trade are short
+    /// (the kind's heading says the rest), so the word of their kind goes before them.
+    pub fn nom_complet(&self) -> String {
+        let mot = match self.genre.as_str() {
+            "coffre" => t("Coffre", "Chest"),
+            "boss" => t("Réceptacle de cœur", "Heart Container"),
+            "coeur" => t("Fragment de cœur", "Piece of Heart"),
+            "fee" => t("Grande fée", "Great Fairy"),
+            "haricot" => t("Haricot magique", "Magic bean"),
+            "skulltula" => t("Skulltula d'or", "Gold Skulltula"),
+            "echange" => t("Échange", "Trade"),
+            _ => return self.nom().to_string(),
+        };
+        format!("{mot}{}{}", t(" : ", ": "), self.nom())
     }
     /// The name, in the chosen language.
     pub fn nom(&self) -> &str {
@@ -465,6 +482,9 @@ pub fn lire_catalogue(texte: &str, origine: &str) -> Result<Catalogue, String> {
                     }
                     requis.push(exigences);
                 }
+                // a Heart Container (a boss's) is the heart line with a reward of its own: a Piece of Heart's name says what it gives
+                let boss = ch.get(9) == Some(&"heart")
+                    && !ch[3].split('║').next().unwrap_or("").is_empty();
                 c.elements.push(Element {
                     chapitre: nombre(ch.first()).map_err(erreur)?,
                     lieu: ch[1].into(),
@@ -484,6 +504,7 @@ pub fn lire_catalogue(texte: &str, origine: &str) -> Result<Catalogue, String> {
                         "minigame" => "jeu",
                         "trade" => "echange",
                         "chest" => "coffre",
+                        "heart" if boss => "boss",
                         "heart" => "coeur",
                         "fairy" => "fee",
                         "bean" => "haricot",
@@ -1100,7 +1121,7 @@ impl Recent {
     /// « Name (location) », in the chosen language.
     pub fn texte(&self, cat: &Catalogue) -> String {
         let e = &cat.elements[self.element];
-        format!("{} ({})", e.nom(), cat.nom_lieu(&e.lieu))
+        format!("{} ({})", e.nom_complet(), cat.nom_lieu(&e.lieu))
     }
 }
 
@@ -1832,16 +1853,30 @@ mod tests {
         date_vignette(&dossier.join("progress.sav"))
     }
 
+    /// The bosses' Heart Containers are a kind of their own (after the chests), each giving a container; the Pieces
+    /// of Heart stay apart.
+    #[test]
+    fn les_receptacles_font_le_groupe_boss() {
+        let c = charger_catalogue(None).unwrap();
+        let boss: Vec<&Element> = c.elements.iter().filter(|e| e.genre == "boss").collect();
+        assert_eq!(boss.len(), 8);
+        for e in &boss {
+            assert!(
+                e.effets.contains("container "),
+                "{}: {}",
+                e.libelle_en,
+                e.effets
+            );
+        }
+        assert_eq!(GENRES[boss[0].rang_genre() - 1].0, "coffre");
+    }
+
     /// Every Piece of Heart line gives exactly one Piece of Heart when ticked, minigame rewards included (Fishing Pond
     /// and the Lab Diving Test are given by the minigame's code, not by a scene).
     #[test]
     fn chaque_fragment_de_coeur_en_donne_un() {
         let c = charger_catalogue(None).unwrap();
-        let fragments: Vec<&Element> = c
-            .elements
-            .iter()
-            .filter(|e| e.libelle_en.starts_with("Piece of Heart"))
-            .collect();
+        let fragments: Vec<&Element> = c.elements.iter().filter(|e| e.genre == "coeur").collect();
         assert!(fragments.len() >= 36);
         for e in fragments {
             let n = e
