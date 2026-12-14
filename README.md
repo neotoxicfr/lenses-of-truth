@@ -30,7 +30,7 @@ for it.
 
 | | |
 |---|---|
-| 📦 **The whole 100 %** | 439 items: every chest one by one, Gold Skulltulas, Pieces of Heart and Heart Containers, Great Fairies, Big Poes, magic beans, the Skulltula House and minigame rewards, the trading sequences, the story and the side quests. |
+| 📦 **The whole 100 %** | 438 items: every chest one by one, Gold Skulltulas, Pieces of Heart and Heart Containers, Great Fairies, Big Poes, magic beans, the Skulltula House and minigame rewards, the trading sequences, the story and the side quests. |
 | ● 🔒 ✓ **Feasible now** | Each item checks its requirements against your save: what you can get (an item, a song, the adult age, a place reached, story progress), not what you hold right now, so a line does not hide just because you need to buy something or plant a bean first. The default view shows only what you can do now. |
 | 🔎 **Checked against the game** | Every item, its place, requirements and reward were checked against the game's own data. What only playing can settle is listed in [docs/in-game-checks.md](docs/in-game-checks.md). |
 | 📊 **Done / feasible / total** | Double progress bars and counts such as `7/13 +2`: what you have done out of the total, and what you could do right now. |
@@ -123,7 +123,7 @@ game writes. *Change the save* writes them only when you ask, with the game clos
 stop at the story's current chapter: what comes later shows only when you pick *All*.
 
 **Where do the requirements come from?** From the game's own data: what each place holds, what each event gives and
-asks for. Each of the 439 items was checked this way, and what was seen in game comes first. What the data cannot
+asks for. Each of the 438 items was checked this way, and what was seen in game comes first. What the data cannot
 settle (often what the program decides as you play) waits in [docs/in-game-checks.md](docs/in-game-checks.md),
 place by place, each point saying where to go and what to look at.
 
@@ -169,7 +169,7 @@ catalogue.tsv ─────┴──────────► what is feasib
 - **Saves.** A header, then (hash, value) pairs grouped in sections, then the 64-bit keys of the objects already
   taken in the world. `src/lib.rs` picks the most recently written `progress.sav`, reads it, and tells for each item
   whether it is done and whether it is feasible.
-- **Catalogue.** `catalogue.tsv` holds the 439 items, one per line: chapter, area, name and how to get it (French and
+- **Catalogue.** `catalogue.tsv` holds the 438 items, one per line: chapter, area, name and how to get it (French and
   English), the "done" test (a save flag, a quest step, a placed object), the "feasible" tests (paths, each a list
   of requirements, each a set of alternatives) and what the game writes when it is done (the same catalogue as the
   Longshot launcher's). It is built into the program; `--catalogue PATH` loads another one,
@@ -184,7 +184,7 @@ catalogue.tsv ─────┴──────────► what is feasib
 | `src/main.rs` | The window |
 | `src/theme.rs` | Longshot launcher look |
 | `src/bin/lenses-of-truth-console.rs` | Text version |
-| `catalogue.tsv` | The 439 items, their requirements and the kind of reward each gives (last column) |
+| `catalogue.tsv` | The 438 items, their requirements and the kind of reward each gives (last column) |
 | `assets/` | Icon (`.png`, `.ico`, `.res`), Linux menu entry, Inter fonts |
 | `scripts/` | Local checks, Linux install, icon drawing |
 
