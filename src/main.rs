@@ -1,5 +1,5 @@
 //! Lenses of Truth: a window that shows live the progress of the most recent Longshot save (read only unless the edit setting is on).
-//! Usage: `lenses-of-truth [--save PATH/progress.sav] [--catalogue PATH] [--reglages]`; the same as text: `lenses-of-truth-console`.
+//! Usage: `lenses-of-truth [--save PATH/progress.sav] [--catalogue PATH] [--reglages] [--connect HOST[:PORT] --token SECRET] [--serve [ADDR] [--token SECRET]]`; the same as text: `lenses-of-truth-console`.
 #![windows_subsystem = "windows"]
 
 use eframe::egui::{self, Color32, RichText};
@@ -11,6 +11,34 @@ use std::time::{Duration, Instant};
 
 mod theme;
 
+struct SaisieReglages {
+    dossier: String,
+    serveur: String, // remote server address (client mode)
+    jeton: String,   // pairing token (client mode; kept in memory for this session only)
+    ecoute: String,  // local port/address (server mode; never auto-started on next launch)
+}
+
+impl SaisieReglages {
+    fn ouvrir(
+        dossier: Option<&std::path::Path>,
+        distant: Option<&str>,
+        jeton: &str,
+        ecoute: Option<u16>,
+    ) -> Self {
+        Self {
+            dossier: dossier.map(|d| d.display().to_string()).unwrap_or_default(),
+            serveur: distant
+                .map(String::from)
+                .or_else(|| lire_reglage("serveur"))
+                .unwrap_or_default(),
+            jeton: jeton.to_string(),
+            ecoute: ecoute
+                .map(|p| p.to_string())
+                .unwrap_or_else(|| reseau::PORT_DEFAUT.to_string()),
+        }
+    }
+}
+
 struct Appli {
     suivi: Option<Suivi>,
     erreur: String,
@@ -20,8 +48,11 @@ struct Appli {
     ouvert: Option<usize>, // the line opened in full (catalogue index)
     filtre: String,
     relu: Option<Instant>,
-    reglages: Option<String>, // the settings window is open: the folder being typed
+    reglages: Option<SaisieReglages>, // the settings window is open
     a_appliquer: Option<Option<PathBuf>>, // save folder chosen (None inside: found on its own)
+    a_connecter: Option<Option<(String, String)>>, // remote (addr, token) chosen (None inside: back to local)
+    a_servir: Option<Option<String>>, // local server bind address chosen (None inside: stop server)
+    jeton_client: String,             // pairing token used by the current session's client
     slot_choisi: Option<Option<String>>, // slot picked at the top (None inside: the most recent), applied at the next frame
     message: String,
     fenetre: String,                // stored window place (« x,y,width,height,max »)
@@ -31,6 +62,10 @@ struct Appli {
     a_cocher: Option<(usize, PathBuf)>, // item clicked in edit mode (catalogue index, save shown then), ticked at the next frame
     info: String,                       // what the last change did, or why it was refused
     recompenses: [bool; RECOMPENSES.len()], // the reward types listed (all ticked at start)
+    serveur: Option<reseau::Serveur>,   // local TCP server when sharing saves on the network
+    erreur_serveur: String,             // error message if starting the server failed
+    catalogue_arg: Option<PathBuf>,
+    fixe_arg: Option<PathBuf>,
 }
 
 /// Where the update stands: nothing (up to date, check off or failed quietly), a newer release, downloading, or an
@@ -58,6 +93,9 @@ impl eframe::App for Appli {
             relu,
             reglages,
             a_appliquer,
+            a_connecter,
+            a_servir,
+            jeton_client,
             slot_choisi,
             message,
             fenetre,
@@ -67,6 +105,10 @@ impl eframe::App for Appli {
             a_cocher,
             info,
             recompenses,
+            serveur,
+            erreur_serveur,
+            catalogue_arg,
+            fixe_arg,
         } = self;
         retenir_place(ui.ctx(), fenetre, fenetre_bouge);
         let Some(s) = suivi else {
@@ -90,7 +132,50 @@ impl eframe::App for Appli {
                 ),
             };
             s.dossier = d;
+            if let Some(srv) = serveur.as_ref() {
+                srv.maj_dossier(s.dossier.clone());
+            }
             *relu = None;
+        }
+        // client mode toggled in the settings: remember the address (never the token), then connect right away
+        if let Some(cible) = a_connecter.take() {
+            match cible {
+                Some((addr, jeton)) => {
+                    let normalise = reseau::normaliser_adresse(&addr);
+                    if !normalise.is_empty() {
+                        if let Err(e) = ecrire_reglage("serveur", &normalise) {
+                            *message = format!(
+                                "{} {}",
+                                t("Réglage non enregistré :", "Setting not saved:"),
+                                e
+                            );
+                        }
+                        *serveur = None;
+                        erreur_serveur.clear();
+                        *jeton_client = jeton.clone();
+                        s.connecter(Some((normalise, jeton)));
+                    }
+                }
+                None => {
+                    jeton_client.clear();
+                    s.connecter(None);
+                }
+            }
+            *relu = None;
+        }
+        // server mode toggled in the settings (this session only; never saved to start automatically)
+        if let Some(ecoute) = a_servir.take() {
+            let ecoute = ecoute.filter(|e| !e.trim().is_empty());
+            *serveur = None;
+            erreur_serveur.clear();
+            if let Some(addr) = ecoute {
+                match charger_catalogue(catalogue_arg.clone()).and_then(|c| {
+                    reseau::Serveur::demarrer(&addr, c, s.dossier.clone(), fixe_arg.clone(), None)
+                }) {
+                    Ok(srv) => *serveur = Some(srv),
+                    Err(e) => *erreur_serveur = e,
+                }
+            }
         }
         // a slot picked at the top: store it, then read again right away
         if let Some(c) = slot_choisi.take() {
@@ -101,7 +186,7 @@ impl eframe::App for Appli {
                     e
                 );
             }
-            s.slot = c;
+            s.definir_slot(c);
             *relu = None;
         }
         if relu.is_none_or(|t| t.elapsed() >= Duration::from_millis(500)) {
@@ -121,23 +206,91 @@ impl eframe::App for Appli {
             reglages,
             edition,
             a_appliquer,
+            a_connecter,
+            a_servir,
             message,
             s.dossier.as_deref(),
+            s.distant(),
+            serveur.as_ref(),
+            erreur_serveur,
         );
         let cat = &s.cat;
         let Some(e) = &s.actuel else {
             egui::CentralPanel::default_margins().show(ui, |ui| {
                 ui.add_space(24.0);
-                ui.label(RichText::new(t("En attente d'une sauvegarde de Longshot…", "Waiting for a Longshot save…")).font(theme::titre(28.0)));
-                ui.add_space(8.0);
-                ui.label(match &s.dossier {
-                    Some(d) => format!("{} {}", t("Aucune sauvegarde pour l'instant dans", "No save yet in"), d.display()),
-                    None => t("Aucune sauvegarde trouvée dans les dossiers habituels de Longshot et de son lanceur.", "No save found in the usual Longshot and launcher folders.").into(),
-                });
-                ui.label(t("Si tes sauvegardes sont ailleurs, indique leur dossier :", "If your saves are somewhere else, point to their folder:"));
+                if let Some(client) = s.distant() {
+                    ui.label(
+                        RichText::new(match client.statut() {
+                            reseau::StatutClient::Connexion => format!(
+                                "{} {}…",
+                                t("Connexion à", "Connecting to"),
+                                client.adresse()
+                            ),
+                            reseau::StatutClient::Connecte => t(
+                                "En attente d'une sauvegarde de Longshot…",
+                                "Waiting for a Longshot save…",
+                            )
+                            .to_string(),
+                            reseau::StatutClient::Erreur(_) => t(
+                                "Serveur réseau inaccessible",
+                                "Network server unreachable",
+                            )
+                            .to_string(),
+                        })
+                        .font(theme::titre(28.0)),
+                    );
+                    ui.add_space(8.0);
+                    match client.statut() {
+                        reseau::StatutClient::Connexion => {
+                            ui.label(t(
+                                "Connexion au serveur Lenses of Truth en cours…",
+                                "Connecting to the Lenses of Truth server…",
+                            ));
+                        }
+                        reseau::StatutClient::Connecte => {
+                            ui.label(format!(
+                                "{} {} — {}",
+                                t("Connecté à", "Connected to"),
+                                client.adresse(),
+                                t(
+                                    "aucune sauvegarde trouvée sur le serveur pour l'instant.",
+                                    "no save found on the server yet."
+                                )
+                            ));
+                        }
+                        reseau::StatutClient::Erreur(err) => {
+                            ui.label(
+                                RichText::new(format!("{} : {err}", client.adresse()))
+                                    .color(theme::ALERTE),
+                            );
+                            ui.label(t(
+                                "Vérifie que le serveur tourne sur la machine avec Longshot et que l'adresse est correcte :",
+                                "Check that the server is running on the machine with Longshot and that the address is right:",
+                            ));
+                        }
+                    }
+                } else {
+                    ui.label(RichText::new(t("En attente d'une sauvegarde de Longshot…", "Waiting for a Longshot save…")).font(theme::titre(28.0)));
+                    ui.add_space(8.0);
+                    ui.label(match &s.dossier {
+                        Some(d) => format!("{} {}", t("Aucune sauvegarde pour l'instant dans", "No save yet in"), d.display()),
+                        None => t("Aucune sauvegarde trouvée dans les dossiers habituels de Longshot et de son lanceur.", "No save found in the usual Longshot and launcher folders.").into(),
+                    });
+                    if let Some(srv) = serveur.as_ref() {
+                        ui.label(
+                            RichText::new(texte_serveur(srv)).color(theme::SAUGE),
+                        );
+                    }
+                    ui.label(t("Si tes sauvegardes sont ailleurs, indique leur dossier ou connecte-toi à un serveur :", "If your saves are somewhere else, point to their folder or connect to a server:"));
+                }
                 ui.add_space(6.0);
                 if bouton_reglages(ui, true).clicked() {
-                    *reglages = Some(s.dossier.as_ref().map(|d| d.display().to_string()).unwrap_or_default());
+                    *reglages = Some(SaisieReglages::ouvrir(
+                        s.dossier.as_deref(),
+                        s.distant().map(reseau::Client::adresse),
+                        jeton_client,
+                        serveur.as_ref().map(|srv| srv.adresse().port()),
+                    ));
                 }
             });
             return;
@@ -216,23 +369,26 @@ impl eframe::App for Appli {
                                 ui.close();
                             }
                             ui.separator();
-                            for (cle, p, d) in s.emplacements() {
-                                let lieu = lieu_du_jeu(&p, cat)
-                                    .map(|l| format!(" · {}", cat.nom_lieu(&l)))
+                            for emp in s.emplacements() {
+                                let lieu = emp
+                                    .lieu
+                                    .as_deref()
+                                    .map(|l| format!(" · {}", cat.nom_lieu(l)))
                                     .unwrap_or_default();
-                                let quand = d
+                                let quand = emp
+                                    .date
                                     .map(|d| format!(" · {}", texte_date(d)))
                                     .unwrap_or_default();
-                                let texte = format!("{}{lieu}{quand}", numero_slot(&p));
+                                let texte = format!("{}{lieu}{quand}", numero_slot(&emp.chemin));
                                 if ui
                                     .selectable_label(
-                                        s.slot.as_deref() == Some(cle.as_str()),
+                                        s.slot.as_deref() == Some(emp.cle.as_str()),
                                         texte,
                                     )
-                                    .on_hover_text(p.display().to_string())
+                                    .on_hover_text(emp.chemin.display().to_string())
                                     .clicked()
                                 {
-                                    *slot_choisi = Some(Some(cle));
+                                    *slot_choisi = Some(Some(emp.cle));
                                     ui.close();
                                 }
                             }
@@ -284,6 +440,67 @@ impl eframe::App for Appli {
                         t("Rubis", "Rupees"),
                         s.stat("PlayerStatus.CurrentRupee").to_string(),
                     );
+                    if let Some(client) = s.distant() {
+                        let couleur = match client.statut() {
+                            reseau::StatutClient::Connecte => theme::SAUGE,
+                            reseau::StatutClient::Connexion => theme::MOUTARDE,
+                            reseau::StatutClient::Erreur(_) => theme::ALERTE,
+                        };
+                        let aide = match client.statut() {
+                            reseau::StatutClient::Connecte => {
+                                format!("{} {}", t("Connecté à", "Connected to"), client.adresse())
+                            }
+                            reseau::StatutClient::Connexion => format!(
+                                "{} {}…",
+                                t("Connexion à", "Connecting to"),
+                                client.adresse()
+                            ),
+                            reseau::StatutClient::Erreur(err) => {
+                                format!("{} : {err}", client.adresse())
+                            }
+                        };
+                        egui::Frame::new()
+                            .fill(theme::RELIEF)
+                            .stroke(egui::Stroke::new(1.0, theme::BORD_RELIEF))
+                            .corner_radius(6)
+                            .inner_margin(egui::Margin::symmetric(8, 1))
+                            .show(ui, |ui| {
+                                ui.horizontal(|ui| {
+                                    ui.label(RichText::new("●").size(10.0).color(couleur));
+                                    ui.label(
+                                        RichText::new(t("Réseau", "Remote")).color(theme::ATTENUE),
+                                    );
+                                    ui.label(
+                                        RichText::new(client.adresse()).font(theme::fort(15.0)),
+                                    );
+                                });
+                            })
+                            .response
+                            .on_hover_text(aide);
+                    } else if let Some(srv) = serveur.as_ref() {
+                        let n = srv.clients();
+                        let val = if n > 0 {
+                            format!(":{} ({n})", srv.adresse().port())
+                        } else {
+                            format!(":{}", srv.adresse().port())
+                        };
+                        egui::Frame::new()
+                            .fill(theme::RELIEF)
+                            .stroke(egui::Stroke::new(1.0, theme::BORD_RELIEF))
+                            .corner_radius(6)
+                            .inner_margin(egui::Margin::symmetric(8, 1))
+                            .show(ui, |ui| {
+                                ui.horizontal(|ui| {
+                                    ui.label(RichText::new("●").size(10.0).color(theme::SAUGE));
+                                    ui.label(
+                                        RichText::new(t("Serveur", "Server")).color(theme::ATTENUE),
+                                    );
+                                    ui.label(RichText::new(val).font(theme::fort(15.0)));
+                                });
+                            })
+                            .response
+                            .on_hover_text(texte_serveur(srv));
+                    }
                     bandeau_maj(ui, maj);
                     // the place and the gear, pushed to the right when they fit on the line
                     let lieu = e.lieu.as_deref().map(|l| cat.nom_lieu(l).to_owned());
@@ -313,17 +530,17 @@ impl eframe::App for Appli {
                     }
                     if bouton_reglages(ui, false)
                         .on_hover_text(t(
-                            "Réglages : dossier des sauvegardes, langue",
-                            "Settings: save folder, language",
+                            "Réglages : dossier des sauvegardes, réseau, langue",
+                            "Settings: save folder, network, language",
                         ))
                         .clicked()
                     {
-                        *reglages = Some(
-                            s.dossier
-                                .as_ref()
-                                .map(|d| d.display().to_string())
-                                .unwrap_or_default(),
-                        );
+                        *reglages = Some(SaisieReglages::ouvrir(
+                            s.dossier.as_deref(),
+                            s.distant().map(reseau::Client::adresse),
+                            jeton_client,
+                            serveur.as_ref().map(|srv| srv.adresse().port()),
+                        ));
                     }
                 });
                 ui.add_space(6.0);
@@ -535,7 +752,11 @@ impl eframe::App for Appli {
                     // one line of the list; a click opens it in full, a click on the mark of a feasible line ticks it in edit mode
                     let mut ligne = |ui: &mut egui::Ui, i: usize, rang: usize| {
                         let x = &cat.elements[i];
-                        let cochable = *edition && !e.faits[i] && possibles[i] && !x.effets.is_empty();
+                        let cochable = *edition
+                            && s.distant().is_none()
+                            && !e.faits[i]
+                            && possibles[i]
+                            && !x.effets.is_empty();
                         let (clic, sur_marque) = ligne_objet(ui, x, i, e.faits[i], possibles[i], *ouvert == Some(i), cochable, rang);
                         if sur_marque {
                             *a_cocher = Some((i, e.chemin.clone()));
@@ -737,20 +958,47 @@ fn bandeau_maj(ui: &mut egui::Ui, maj: &Arc<Mutex<EtatMaj>>) {
     ui.add_space(12.0);
 }
 
-/// The settings window: the save folder (empty = the usual Longshot and launcher folders).
-/// `saisie`: Some while it is open; the confirmed choice goes through `a_appliquer` (applied at the next frame).
+/// Human-readable server listening status (includes detected LAN IP when available).
+fn texte_serveur(srv: &reseau::Serveur) -> String {
+    let port = srv.adresse().port();
+    let clients = srv.clients();
+    let cible = match reseau::adresse_locale() {
+        Some(ip) => format!("{ip}:{port}"),
+        None => srv.adresse().to_string(),
+    };
+    if anglais() {
+        format!(
+            "Sharing saves on {cible} ({clients} client{})",
+            if clients == 1 { "" } else { "s" }
+        )
+    } else {
+        format!(
+            "Partage actif sur {cible} ({clients} client{})",
+            if clients > 1 { "s" } else { "" }
+        )
+    }
+}
+
+/// The settings window: language, edit mode, updates, network mode (client or server), and save folder.
+#[allow(clippy::too_many_arguments)]
 fn fenetre_reglages(
     ctx: &egui::Context,
-    saisie: &mut Option<String>,
+    saisie: &mut Option<SaisieReglages>,
     edition: &mut bool,
     a_appliquer: &mut Option<Option<PathBuf>>,
+    a_connecter: &mut Option<Option<(String, String)>>,
+    a_servir: &mut Option<Option<String>>,
     message: &str,
     actuel: Option<&std::path::Path>,
+    distant: Option<&reseau::Client>,
+    serveur: Option<&reseau::Serveur>,
+    erreur_serveur: &str,
 ) {
-    let Some(texte) = saisie else { return };
+    let Some(champs) = saisie else { return };
     let mut ouverte = true;
     let mut fermer = false;
     egui::Window::new(RichText::new(t("Réglages", "Settings")).font(theme::titre(20.0))).open(&mut ouverte).collapsible(false).resizable(false).default_width(560.0).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).frame(egui::Frame::window(&ctx.global_style()).fill(theme::FOND).stroke(egui::Stroke::new(2.0, theme::profil())).inner_margin(24)).show(ctx, |ui| {
+        egui::ScrollArea::vertical().max_height(640.0).auto_shrink([false, true]).show(ui, |ui| {
         // the language: Auto (the Longshot launcher's, else the system's), French or English; applied at once
         ui.label(RichText::new(t("LANGUE", "LANGUAGE")).font(theme::titre(12.0)).extra_letter_spacing(1.0).color(theme::ATTENUE));
         ui.add_space(4.0);
@@ -774,6 +1022,16 @@ fn fenetre_reglages(
         {
             let _ = ecrire_reglage("edition", if *edition { "1" } else { "" });
         }
+        if distant.is_some() && *edition {
+            ui.label(
+                RichText::new(t(
+                    "Le mode réseau est en lecture seule.",
+                    "Network mode is read only.",
+                ))
+                .size(13.5)
+                .color(theme::ATTENUE),
+            );
+        }
         ui.add_space(18.0);
         // updates: one look at GitHub at start (on unless the « maj=non » setting turns it off)
         ui.label(RichText::new(t("MISES À JOUR", "UPDATES")).font(theme::titre(12.0)).extra_letter_spacing(1.0).color(theme::ATTENUE));
@@ -785,6 +1043,130 @@ fn fenetre_reglages(
             .changed()
         {
             let _ = ecrire_reglage("maj", if chercher { "" } else { "non" });
+        }
+        ui.add_space(18.0);
+        // network mode: client (connect to machine with Longshot) or server (share saves read-only on the LAN)
+        ui.label(RichText::new(t("RÉSEAU", "NETWORK")).font(theme::titre(12.0)).extra_letter_spacing(1.0).color(theme::ATTENUE));
+        ui.add_space(4.0);
+        ui.label(
+            RichText::new(t(
+                "Client (machine distante) : suivre en lecture seule un serveur Lenses of Truth :",
+                "Client (remote machine): follow a Lenses of Truth server (read only):",
+            ))
+            .color(theme::ATTENUE),
+        );
+        ui.add_space(4.0);
+        ui.add_sized(
+            [520.0, 30.0],
+            egui::TextEdit::singleline(&mut champs.serveur)
+                .hint_text(format!("Ex. : 192.168.1.42:{}", reseau::PORT_DEFAUT))
+                .align(egui::Align2::LEFT_CENTER),
+        );
+        ui.add_space(4.0);
+        ui.add_sized(
+            [520.0, 30.0],
+            egui::TextEdit::singleline(&mut champs.jeton)
+                .hint_text(t(
+                    "Jeton d'appairage affiché par le serveur",
+                    "Pairing token shown by the server",
+                ))
+                .align(egui::Align2::LEFT_CENTER),
+        );
+        if let Some(c) = distant {
+            let (texte_statut, couleur_statut) = match c.statut() {
+                reseau::StatutClient::Connecte => (
+                    format!("{} {}", t("Connecté à", "Connected to"), c.adresse()),
+                    theme::SAUGE,
+                ),
+                reseau::StatutClient::Connexion => (
+                    format!("{} {}…", t("Connexion à", "Connecting to"), c.adresse()),
+                    theme::MOUTARDE,
+                ),
+                reseau::StatutClient::Erreur(err) => (
+                    format!("{} ({}) : {err}", t("Erreur", "Error"), c.adresse()),
+                    theme::ALERTE,
+                ),
+            };
+            ui.label(RichText::new(texte_statut).size(14.0).color(couleur_statut));
+        }
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            let saisie_ok = !champs.serveur.trim().is_empty() && !champs.jeton.trim().is_empty();
+            if ui
+                .add_enabled(saisie_ok, egui::Button::new(t("Connecter", "Connect")))
+                .clicked()
+            {
+                *a_connecter = Some(Some((
+                    champs.serveur.trim().to_string(),
+                    champs.jeton.trim().to_string(),
+                )));
+                fermer = true;
+            }
+            if distant.is_some()
+                && ui
+                    .button(t("Revenir en local", "Switch to local"))
+                    .clicked()
+            {
+                *a_connecter = Some(None);
+                fermer = true;
+            }
+        });
+        if distant.is_none() {
+            ui.add_space(12.0);
+            ui.label(
+                RichText::new(t(
+                    "Serveur (machine avec Longshot) : partager en lecture seule pour cette session :",
+                    "Server (machine with Longshot): share read only for this session:",
+                ))
+                .color(theme::ATTENUE),
+            );
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                ui.add_sized(
+                    [200.0, 30.0],
+                    egui::TextEdit::singleline(&mut champs.ecoute)
+                        .hint_text(reseau::PORT_DEFAUT.to_string())
+                        .align(egui::Align2::LEFT_CENTER),
+                );
+                if serveur.is_some() {
+                    if ui
+                        .button(t("Arrêter le serveur", "Stop server"))
+                        .clicked()
+                    {
+                        *a_servir = Some(None);
+                    }
+                } else if ui
+                    .button(t("Démarrer le serveur", "Start server"))
+                    .clicked()
+                {
+                    let port = champs.ecoute.trim();
+                    let cible = if port.is_empty() {
+                        reseau::PORT_DEFAUT.to_string()
+                    } else {
+                        port.to_string()
+                    };
+                    *a_servir = Some(Some(cible));
+                }
+            });
+            if let Some(srv) = serveur {
+                ui.label(RichText::new(texte_serveur(srv)).size(14.0).color(theme::SAUGE));
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(t("Jeton :", "Token:"))
+                            .size(14.0)
+                            .color(theme::ATTENUE),
+                    );
+                    let mut jeton_affiche = srv.jeton().to_string();
+                    ui.add_sized(
+                        [340.0, 28.0],
+                        egui::TextEdit::singleline(&mut jeton_affiche)
+                            .align(egui::Align2::LEFT_CENTER),
+                    );
+                });
+            } else if !erreur_serveur.is_empty() {
+                ui.label(RichText::new(erreur_serveur).size(14.0).color(theme::ALERTE));
+            }
         }
         ui.add_space(18.0);
         ui.label(RichText::new(t("DOSSIER DES SAUVEGARDES", "SAVE FOLDER")).font(theme::titre(12.0)).extra_letter_spacing(1.0).color(theme::ATTENUE));
@@ -803,12 +1185,12 @@ fn fenetre_reglages(
         } else {
             t("Ex. : /home/moi/.local/share/longshot/profiles/default/saves", "E.g. /home/me/.local/share/longshot/profiles/default/saves")
         };
-        ui.add_sized([520.0, 30.0], egui::TextEdit::singleline(texte).hint_text(exemple).align(egui::Align2::LEFT_CENTER));
-        let chemin = PathBuf::from(texte.trim());
-        let trouvees = if texte.trim().is_empty() { 0 } else { progress_dans(&chemin).len() };
+        ui.add_sized([520.0, 30.0], egui::TextEdit::singleline(&mut champs.dossier).hint_text(exemple).align(egui::Align2::LEFT_CENTER));
+        let chemin = PathBuf::from(champs.dossier.trim());
+        let trouvees = if champs.dossier.trim().is_empty() { 0 } else { progress_dans(&chemin).len() };
         ui.add_space(4.0);
         ui.label(
-            RichText::new(if texte.trim().is_empty() {
+            RichText::new(if champs.dossier.trim().is_empty() {
                 t("Colle le chemin du dossier où sont tes sauvegardes (celui qui contient « save » ou les dossiers slot_…).", "Paste the path of the folder that holds your saves (the one with « save » or the slot_… folders).").to_string()
             } else if trouvees == 0 {
                 t("Aucune sauvegarde (progress.sav dans un dossier slot_…) trouvée dans ce dossier.", "No save (progress.sav in a slot_… folder) in this folder.").to_string()
@@ -831,6 +1213,7 @@ fn fenetre_reglages(
                 *a_appliquer = Some(None);
                 fermer = true;
             }
+        });
         });
     });
     if !ouverte || fermer {
@@ -1351,17 +1734,70 @@ fn integrer_appimage() {
 fn main() -> eframe::Result {
     integrer_appimage();
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let valeur = |nom: &str| {
+    let valeur_str = |nom: &str| {
         args.iter()
             .position(|a| a == nom)
             .and_then(|i| args.get(i + 1))
-            .map(PathBuf::from)
+            .cloned()
+    };
+    let valeur = |nom: &str| valeur_str(nom).map(PathBuf::from);
+    let drapeau_opt = |noms: &[&str]| {
+        args.iter()
+            .position(|a| noms.contains(&a.as_str()))
+            .map(|i| {
+                args.get(i + 1)
+                    .filter(|v| !v.starts_with("--"))
+                    .cloned()
+                    .unwrap_or_default()
+            })
     };
     appliquer_langue();
-    let (suivi, erreur) = match charger_catalogue(valeur("--catalogue")) {
-        Ok(c) => (Some(Suivi::new(c, valeur("--save"))), String::new()),
+    let catalogue_arg = valeur("--catalogue");
+    let fixe_arg = valeur("--save");
+    let edition = lire_reglage("edition").is_some_and(|v| v == "1");
+    let jeton_cli = valeur_str("--token").or_else(|| valeur_str("--jeton"));
+    let ecoute_cli = drapeau_opt(&["--serve", "--server"]);
+    let connect_cli = valeur_str("--connect");
+    let (mut suivi, erreur) = match charger_catalogue(catalogue_arg.clone()) {
+        Ok(c) => (Some(Suivi::new(c, fixe_arg.clone())), String::new()),
         Err(e) => (None, e),
     };
+    let mut jeton_client = String::new();
+    if let (Some(s), Some(addr)) = (suivi.as_mut(), connect_cli.clone()) {
+        let j = jeton_cli.clone().unwrap_or_default();
+        jeton_client = j.clone();
+        s.connecter(Some((addr, j)));
+    }
+    // A listening socket is only opened when explicitly requested in this session (--serve or Settings)
+    let (serveur, erreur_serveur) =
+        match (ecoute_cli.filter(|_| connect_cli.is_none()), suivi.as_ref()) {
+            (Some(ecoute), Some(s)) => {
+                match charger_catalogue(catalogue_arg.clone()).and_then(|c| {
+                    reseau::Serveur::demarrer(
+                        &ecoute,
+                        c,
+                        s.dossier.clone(),
+                        fixe_arg.clone(),
+                        jeton_cli,
+                    )
+                }) {
+                    Ok(srv) => (Some(srv), String::new()),
+                    Err(e) => (None, e),
+                }
+            }
+            _ => (None, String::new()),
+        };
+    let reglages = args.iter().any(|a| a == "--reglages").then(|| {
+        SaisieReglages::ouvrir(
+            suivi.as_ref().and_then(|s| s.dossier.as_deref()),
+            suivi
+                .as_ref()
+                .and_then(Suivi::distant)
+                .map(reseau::Client::adresse),
+            &jeton_client,
+            serveur.as_ref().map(|srv| srv.adresse().port()),
+        )
+    });
     let appli = Appli {
         suivi,
         erreur,
@@ -1371,17 +1807,24 @@ fn main() -> eframe::Result {
         ouvert: None,
         filtre: String::new(),
         relu: None,
-        reglages: args.iter().any(|a| a == "--reglages").then(String::new),
+        reglages,
         a_appliquer: None,
+        a_connecter: None,
+        a_servir: None,
+        jeton_client,
         slot_choisi: None,
         message: String::new(),
         fenetre: lire_reglage("fenetre").unwrap_or_default(),
         fenetre_bouge: None,
         maj: Arc::new(Mutex::new(EtatMaj::Rien)),
-        edition: lire_reglage("edition").is_some_and(|v| v == "1"),
+        edition,
         a_cocher: None,
         info: String::new(),
         recompenses: [true; RECOMPENSES.len()],
+        serveur,
+        erreur_serveur,
+        catalogue_arg,
+        fixe_arg,
     };
     // after an update, the previous files go; then one look at GitHub, in the background (a failure says nothing)
     lenses_of_truth::maj::nettoyer();

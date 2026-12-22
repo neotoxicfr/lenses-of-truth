@@ -98,12 +98,22 @@ It follows the most recent save. To follow another slot, click the slot name at 
 - **The header**: the save followed, when it was saved, hearts, magic, Skulltulas, rupees, where you are, and a gear
   for the settings; the bar under it says in words what is done, feasible now and not yet.
 - **Search**: by item, place or anything in the description.
-- **Settings** (the gear): language (Auto, English, French), updates, the save folder, and *Change
+- **Settings** (the gear): language (Auto, English, French), updates, network mode, the save folder, and *Change
   the save*.
-- **Change the save** (off by default, game closed only): a click on the mark of a feasible line ticks it in the save,
-  as the game itself would: the reward or the content is given (rupees within your wallet, a Piece of Heart that
-  makes a heart at four, a quest that moves on…), the same as the Longshot launcher does. There is no going back, and
-  a line already done or not feasible yet cannot be ticked. A copy of the save as it was is kept each time in the
+- **Network mode** (strictly read-only, opt-in per session): run a server on the machine playing Longshot and follow
+  your saves live from another machine on the network (default TCP port `24742`). The server generates a random pairing
+  token that clients must present; unauthenticated connections receive no answer and full local paths are never sent.
+  - **In the window**: open **Settings › Network** — click **Start server** on the Longshot machine (it displays its
+    network address `IP:24742` and pairing token), then enter both on the remote machine and click **Connect**. The
+    server does not restart automatically on the next launch.
+  - **From the command line**: run `lenses-of-truth-console --serve` (or `lenses-of-truth --serve`) on the Longshot
+    machine (optional `[ADDR]`, `--dossier PATH`, `--token SECRET`), and
+    `lenses-of-truth --connect IP:24742 --token SECRET` (or `lenses-of-truth-console --connect IP:24742 --token SECRET`)
+    on the remote machine.
+- **Change the save** (off by default, local only, game closed only): a click on the mark of a feasible line ticks it in
+  the save, as the game itself would: the reward or the content is given (rupees within your wallet, a Piece of Heart
+  that makes a heart at four, a quest that moves on…), the same as the Longshot launcher does. There is no going back,
+  and a line already done or not feasible yet cannot be ticked. A copy of the save as it was is kept each time in the
   `lenses-of-truth-copies` folder next to the settings.
 - **Updates**: when a newer version is out, a button appears at the top. The Windows program and the AppImage update
   themselves (downloaded from the release, checksum checked, started again); with a .deb or .rpm it opens the release page.
@@ -112,12 +122,13 @@ The window remembers its place and size. Settings live in `lenses-of-truth-regla
 Windows, in `~/.config/lenses-of-truth/` on Linux (or next to the program, if a copy of the file is there).
 
 `lenses-of-truth-console` prints the same overview as text in a terminal, redrawn as you play (`--une-fois` for a
-single print, `--lignes N` for a longer list).
+single print, `--lignes N` for a longer list, `--serve [ADDR]` to share saves read-only, `--connect HOST[:PORT] --token SECRET`
+to follow a remote server).
 
 ## FAQ
 
 **Can it break my save?** Not as it comes: it only reads `progress.sav` and `caption.sav` and keeps working while the
-game writes. *Change the save* writes them only when you ask, with the game closed, after keeping a copy.
+game writes. *Change the save* writes them only when you ask locally, with the game closed, after keeping a copy.
 
 **Does it spoil the game?** It names every item left and how to get it, as a walkthrough would. *Feasible*
 keeps to what your save can do now; *Left* and *All* show what comes later too.
@@ -131,7 +142,9 @@ place by place, each point saying where to go and what to look at.
 matching point of [docs/in-game-checks.md](docs/in-game-checks.md): the catalogue is fixed line by line.
 
 **Does it need the internet, or the game files?** No game file: everything it needs is built into the program. At start it
-asks GitHub once whether a newer version is out (turn it off in the settings); nothing else goes out.
+asks GitHub once whether a newer version is out (turn it off in the settings). Nothing else goes out unless you
+explicitly start network mode for that session (TCP port `24742`, protected by a random pairing token, read-only,
+sharing only the save's progress data, slot label, location name and timestamp — never full local paths).
 
 **Longshot's launcher lives somewhere unusual.** Add a line `lanceur=PATH` to the settings file, PATH being the folder
 with `launcher-settings.json`: the language and the profile colour come from there.
@@ -180,6 +193,7 @@ catalogue.tsv ─────┴──────────► what is feasib
 | Path | |
 |---|---|
 | `src/lib.rs` | Save and catalogue reading, done and feasible checks, settings |
+| `src/reseau.rs` | Network mode: TCP server on the Longshot machine and background polling client |
 | `src/rangement.rs` | The list: the story first, then area by area; Feasible, Left or All; the reward filter; each line's text |
 | `src/main.rs` | The window |
 | `src/theme.rs` | Longshot launcher look |
