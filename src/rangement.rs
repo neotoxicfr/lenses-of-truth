@@ -1,9 +1,9 @@
 //! How the window files the catalogue: the next story steps first, then one group per area (the area Link is in first),
 //! filtered by « Possible / Reste / Tout ». Pure logic, no drawing (same rules as the Longshot launcher's Progress page).
 
-use crate::{Catalogue, Element};
+use crate::{Catalogue, Element, Test};
 
-/// What the list shows: what can be done now, what is left up to the current chapter, or the whole game.
+/// What the list shows: what can be done now, everything not done, or the whole game.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Afficher {
     Possible,
@@ -96,8 +96,21 @@ const ORDRE_ZONES: &[&str] = &[
     "InsideGanonCastle",
 ];
 
+/// Whether line `i` waits on a magic bean not planted yet: each of its ways asks for one of `haricots` (the bean lines),
+/// none of them done. The bean's own line shows meanwhile (Progress's `waitsForBean`).
+fn attend_un_haricot(cat: &Catalogue, faits: &[bool], haricots: &[usize], i: usize) -> bool {
+    let requis = &cat.elements[i].requis;
+    let plant = |t: &Test| haricots.iter().find(|&&h| cat.elements[h].test == *t);
+    !requis.is_empty()
+        && requis.iter().all(|voie| {
+            voie.iter()
+                .find(|ex| !ex.is_empty() && ex.iter().all(|t| plant(t).is_some()))
+                .is_some_and(|ex| !ex.iter().any(|t| plant(t).is_some_and(|&h| faits[h])))
+        })
+}
+
 /// Files the catalogue. `faits`: done; `possibles`: not done and feasible (one per catalogue line); `en_cours`: the
-/// current chapter (lines of a later one are out of scope unless `Tout`); `ici`: the area Link is in; `recompenses`: one
+/// current chapter (`Possible` shows no story step of a later one, unless feasible); `ici`: the area Link is in; `recompenses`: one
 /// flag per entry of `RECOMPENSES`, the reward types to list (the counters and the story steps ignore it).
 #[allow(clippy::too_many_arguments)]
 pub fn ranger<'a>(
@@ -111,16 +124,16 @@ pub fn ranger<'a>(
     recompenses: &[bool],
 ) -> Rangement<'a> {
     let cherche = cherche.to_lowercase();
-    // what is feasible now is in scope whatever its chapter (so an area's count and its list agree); what is left
-    // stops at the current chapter
-    let dans_la_portee = |i: usize| {
-        afficher == Afficher::Tout
-            || cat.elements[i].chapitre <= en_cours
-            || (afficher == Afficher::Possible && possibles[i] && !faits[i])
+    let etape_en_vue = |i: usize| {
+        afficher != Afficher::Possible || cat.elements[i].chapitre <= en_cours || possibles[i]
     };
+    let haricots: Vec<usize> = (0..cat.elements.len())
+        .filter(|&i| cat.elements[i].genre == "haricot")
+        .collect();
+    // whatever its chapter: what is left holds all that is feasible, and an area's count and its list agree
     let montre = |i: usize| match afficher {
         Afficher::Tout => true,
-        Afficher::Reste => !faits[i],
+        Afficher::Reste => !faits[i] && !attend_un_haricot(cat, faits, &haricots, i),
         Afficher::Possible => possibles[i],
     };
     let trouve = |x: &Element| {
@@ -132,7 +145,7 @@ pub fn ranger<'a>(
     let mut histoire: Vec<usize> = (0..cat.elements.len())
         .filter(|&i| {
             let x = &cat.elements[i];
-            x.lieu == "Story" && dans_la_portee(i) && !faits[i] && trouve(x)
+            x.lieu == "Story" && etape_en_vue(i) && !faits[i] && trouve(x)
         })
         .collect();
     histoire.sort_by_key(|&i| (!possibles[i], cat.elements[i].chapitre));
@@ -160,11 +173,7 @@ pub fn ranger<'a>(
         z.faits += faits[i] as usize;
         z.possibles += possibles[i] as usize;
         z.total += 1;
-        if dans_la_portee(i)
-            && montre(i)
-            && trouve(x)
-            && recompenses.get(rang_recompense(x)).copied().unwrap_or(true)
-        {
+        if montre(i) && trouve(x) && recompenses.get(rang_recompense(x)).copied().unwrap_or(true) {
             z.lignes.push(i);
         }
     }
@@ -204,57 +213,6 @@ pub fn majuscule(s: &str) -> String {
         .unwrap_or_default()
 }
 
-/// Each condition of a line's needs with a capital, as Progress shows them (its `conditions`): the first, each after
-/// « , » or « · », the word after an « ou » / « or » that starts one; nothing inside brackets
-/// (« bombes (ou masse des Titans) · ou adulte » : « Bombes (ou masse des Titans) · ou Adulte »).
-pub fn chaque_condition(s: &str) -> String {
-    let mut sortie = String::with_capacity(s.len());
-    let (mut i, mut premier) = (0, true);
-    while i < s.len() {
-        // a bracket closed later is copied as written; one never closed is text like the rest
-        let fin_parenthese = s[i..].starts_with('(').then(|| s[i..].find(')')).flatten();
-        if let Some(f) = fin_parenthese {
-            sortie.push_str(&s[i..=i + f]);
-            i += f + 1;
-        } else {
-            // past the first character, which may be a « ( » never closed
-            let d = i + s[i..].chars().next().map_or(1, char::len_utf8);
-            let f = s[d..].find('(').map_or(s.len(), |f| d + f);
-            sortie.push_str(&majuscules_hors_parentheses(&s[i..f], premier));
-            i = f;
-        }
-        premier = false;
-    }
-    sortie
-}
-
-fn majuscules_hors_parentheses(morceau: &str, premier: bool) -> String {
-    let mut debuts: Vec<usize> = if premier { vec![0] } else { vec![] };
-    for sep in [", ", " · "] {
-        debuts.extend(morceau.match_indices(sep).map(|(k, _)| k + sep.len()));
-    }
-    debuts.sort_unstable();
-    let (mut sortie, mut copie) = (String::with_capacity(morceau.len()), 0);
-    for p in debuts {
-        let reste = &morceau[p..];
-        let apres_ou = ["ou ", "or "]
-            .iter()
-            .find(|m| reste.starts_with(**m) && reste[m.len()..].starts_with(char::is_lowercase))
-            .map_or(p, |m| p + m.len());
-        if let Some(c) = morceau[apres_ou..]
-            .chars()
-            .next()
-            .filter(|c| c.is_lowercase())
-        {
-            sortie.push_str(&morceau[copie..apres_ou]);
-            sortie.extend(c.to_uppercase());
-            copie = apres_ou + c.len_utf8();
-        }
-    }
-    sortie.push_str(&morceau[copie..]);
-    sortie
-}
-
 /// A part of the note that starts the text shown has a capital (« Il manque : Arc des fées », « Ça… »); after « Donne : »
 /// the reward is left as the catalogue writes it.
 pub fn sous_texte(x: &Element, fait: bool, possible: bool) -> Sous {
@@ -265,8 +223,7 @@ pub fn sous_texte(x: &Element, fait: bool, possible: bool) -> Sous {
         "coeur" | "skulltula" | "fee" | "haricot" | "spectre"
     );
     let redondante = nomme || x.nom().to_lowercase().contains(&recompense.to_lowercase());
-    let manque =
-        (!fait && !possible && !conditions.is_empty()).then(|| chaque_condition(conditions));
+    let manque = (!fait && !possible && !conditions.is_empty()).then(|| majuscule(conditions));
     let donne = (!recompense.is_empty() && !redondante).then(|| recompense.to_string());
     Sous {
         // a capital only when the detail starts the text shown (after « Il manque : » or « Donne : » it runs on)
@@ -409,14 +366,40 @@ mod tests {
         assert_eq!(lignes(&r, "HyruleField"), vec![8, 7]);
         assert_eq!(lignes(&r, "LostWood"), vec![10]);
         assert_eq!(lignes(&r, "KokiriForest"), vec![6, 4]);
-        // the area's counts cover all its lines, filter and chapter apart; its list stays filtered
+        // a later chapter's line is left too: it shows under Feasible, so it does here
         let m = r.zones.iter().find(|z| z.cle == "Market").unwrap();
         assert_eq!(
             (m.faits, m.possibles, m.total, m.lignes.len()),
-            (0, 1, 1, 0)
+            (0, 1, 1, 1)
         );
         let h = r.zones.iter().find(|z| z.cle == "HyruleField").unwrap();
         assert_eq!((h.faits, h.possibles, h.total), (0, 1, 2));
+    }
+
+    /// What is behind a bean stays out of « Left » until the bean is planted; « All » lists it, and so does « Left » when
+    /// another way needs no bean.
+    #[test]
+    fn reste_attend_que_le_haricot_soit_plante() {
+        let c = lire_catalogue(
+            "#chapter\t0\tUn\tOne\n\
+             0\tA\tHaricot\t\tbool 5 0\t\t\t\t\tbean\n\
+             0\tA\tDerrière\t\tbool 6 0\tbool 5 0;bool 9 0\t\t\t\tchest\n\
+             0\tA\tDeux voies\t\tbool 7 0\tbool 5 0|bool 9 0\t\t\t\tchest\n",
+            "test",
+        )
+        .unwrap();
+        let liste = |plante: bool, a: Afficher| {
+            let faits = [plante, false, false];
+            let mut l = lignes(
+                &ranger(&c, &faits, &[false; 3], 0, None, a, "", &[true; 8]),
+                "A",
+            );
+            l.sort_unstable();
+            l
+        };
+        assert_eq!(liste(false, Afficher::Reste), [0, 2]);
+        assert_eq!(liste(true, Afficher::Reste), [1, 2]);
+        assert_eq!(liste(false, Afficher::Tout), [0, 1, 2]);
     }
 
     #[test]
@@ -547,23 +530,6 @@ mod tests {
         c.elements[8].note = "║║ça".into();
         assert_eq!(sous_texte(&c.elements[8], false, true).detail, "Ça");
         assert_eq!(majuscule(""), "");
-        // each condition of the needs, as Progress's test « each condition of a line's needs starts with a capital »
-        for (brut, vu) in [
-            (
-                "nocturne de l'ombre, lunettes de vérité, grappin",
-                "Nocturne de l'ombre, Lunettes de vérité, Grappin",
-            ),
-            (
-                "bombes (ou masse des titans) · ou adulte",
-                "Bombes (ou masse des titans) · ou Adulte",
-            ),
-            ("Hookshot · adult", "Hookshot · Adult"),
-            ("épée (enfant), bouclier", "Épée (enfant), Bouclier"),
-            ("arc (jamais fermé, ou pas", "Arc (jamais fermé, ou Pas"),
-            ("", ""),
-        ] {
-            assert_eq!(chaque_condition(brut), vu, "{brut}");
-        }
         c.elements[8].note = "Épée║║d".into();
         c.elements[8].libelle = "Coffre de l'épée".into();
         assert_eq!(sous_texte(&c.elements[8], false, true).donne, None);
