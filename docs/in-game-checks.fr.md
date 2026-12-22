@@ -4,7 +4,7 @@ Ce que les fichiers du jeu ne tranchent pas : chaque point dit où aller, quoi f
 
 *What the game files do not settle, in French: each point says where to go, what to do and what to look at.*
 
-70 points, par zone dans l'ordre de l'histoire.
+68 points, par zone dans l'ordre de l'histoire.
 
 ## Histoire
 
@@ -22,7 +22,6 @@ Ce que les fichiers du jeu ne tranchent pas : chaque point dit où aller, quoi f
 ## Plaine d'Hyrule
 
 - [ ] **Skulltula d'or : grotte à bombes entre les arbres** — Plaine, grotte à bombes entre les arbres : une fois en bas, la Skulltula derrière la toile peut-elle être tuée et son jeton pris à l'épée seule, sans boomerang (enfant) ni grappin (adulte) ?
-- [ ] **Skulltula d'or : grotte du marais sud-est** — Plaine d'Hyrule, grotte du marais sud-est (adulte) : casser la caisse du fond SANS avoir la pierre de résonance et regarder si la Skulltula d'or en sort (le jeu la lie à la pierre : Enemy_Skulltula_Gold_IsAgonyStoneBoxConnect, zone AgonyStoneReactArea dans la grotte)
 - [ ] **Coffre de l'esprit du sud** — Plaine d'Hyrule adulte, au sud près des arbres (vers le lac) : le coffre au rubis rouge est-il visible et ouvrable tout de suite, ou n'apparaît-il qu'après avoir vaincu l'Esprit qui rôde là ?
 
 ## Ranch Lon Lon
@@ -167,4 +166,3 @@ Ce que les fichiers du jeu ne tranchent pas : chaque point dit où aller, quoi f
 ## Amphithéâtre des monstres
 
 - [ ] **Coffres des salles de repos** — Après avoir appris le Prélude de la lumière, dormir dans un lit et entrer dans l'Amphithéâtre des monstres : regarder si les trois statues de séries de combats (3, 5 et 10 combats) sont toutes utilisables tout de suite, ou seulement une fois les boss de la série vaincus dans le monde réel (aucun fichier ne le dit, c'est dans le programme).
-- [ ] **Coffres des salles de repos** — Pendant une série, à chaque salle de repos : vérifier que le coffre au rubis doré est bien celui de la statue de boss présente dans la salle, et qu'un coffre déjà ouvert se rouvre à la pause suivante d'une nouvelle série.

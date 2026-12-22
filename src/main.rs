@@ -482,8 +482,8 @@ impl eframe::App for Appli {
                 // the four buttons stay together on one line
                 let boutons = |ui: &mut egui::Ui, afficher: &mut Afficher, recompenses: &mut [bool; RECOMPENSES.len()]| {
                     for (v, nom, aide) in [
-                        (Afficher::Possible, t("Possible", "Feasible"), t("Ce que la sauvegarde permet de faire maintenant, jusqu'au chapitre en cours", "What the save lets you do now, up to the current chapter")),
-                        (Afficher::Reste, t("Reste", "Left"), t("Tout ce qui n'est pas fait, jusqu'au chapitre en cours", "Everything not done, up to the current chapter")),
+                        (Afficher::Possible, t("Possible", "Feasible"), t("Ce que la sauvegarde permet de faire maintenant", "What the save lets you do now")),
+                        (Afficher::Reste, t("Reste", "Left"), t("Tout ce qui n'est pas fait", "Everything not done")),
                         (Afficher::Tout, t("Tout", "All"), t("Tout le jeu, fait compris", "The whole game, done included")),
                     ] {
                         let actif = *afficher == v;
@@ -1227,8 +1227,6 @@ fn ligne_objet(
                     );
                 };
                 if let Some(m) = sous.manque {
-                    // closed, the first way said short; open, all of it
-                    let m = if ouvert { m } else { lenses_of_truth::bref(&m) };
                     ajouter(
                         &format!("{} {m}", t("Il manque :", "Missing:")),
                         theme::ALERTE,
