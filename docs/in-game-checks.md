@@ -2,7 +2,7 @@
 
 What the game files do not settle. Each point says where to go, what to do and what to look at. An answer fixes the catalogue line: open an issue with the point and what you saw, or tick it here in a pull request.
 
-70 points, by area in story order. The same list in French: [in-game-checks.fr.md](in-game-checks.fr.md).
+68 points, by area in story order. The same list in French: [in-game-checks.fr.md](in-game-checks.fr.md).
 
 ## Story
 
@@ -20,7 +20,6 @@ What the game files do not settle. Each point says where to go, what to do and w
 ## Hyrule Field
 
 - [ ] **Gold Skulltula: Bomb Grotto Between the Trees** — Hyrule Field, bomb grotto between the trees: once down, can the Skulltula behind the web be killed and its token taken with the sword alone, without the Boomerang (child) or the Hookshot (adult)?
-- [ ] **Gold Skulltula: Southeast Marsh Grotto** — Hyrule Field, southeast marsh grotto (adult): break the crate at the back WITHOUT having the Stone of Agony and see whether the Gold Skulltula comes out (the game ties it to the stone: Enemy_Skulltula_Gold_IsAgonyStoneBoxConnect, zone AgonyStoneReactArea in the grotto)
 - [ ] **South Poe Chest** — Adult Hyrule Field, in the south near the trees (toward the lake): is the red rupee chest visible and openable right away, or does it only appear after defeating the Poe that roams there?
 
 ## Lon Lon Ranch
@@ -165,4 +164,3 @@ What the game files do not settle. Each point says where to go, what to do and w
 ## Hall of Fallen Foes
 
 - [ ] **Rest Room Chests** — After learning the Prelude of Light, sleep in a bed and enter the Hall of Fallen Foes: see whether the three fight-series statues (3, 5 and 10 fights) are all usable right away, or only once the series' bosses are beaten in the real world (no file says, it is in the program).
-- [ ] **Rest Room Chests** — During a series, at each rest room: check that the golden rupee chest is the one of the boss statue present in the room, and that an already opened chest reopens at the next break of a new series.

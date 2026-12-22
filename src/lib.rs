@@ -12,6 +12,7 @@
 
 pub mod maj;
 pub mod rangement;
+pub mod reseau;
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -23,12 +24,14 @@ const MAGIC: u32 = 0x0102_0304;
 const CLES_HASH: u32 = 0xA3DB_7114; // the Bool64bitKey section entry that gives where the 64-bit keys start
 const SECTION_CLES: u32 = 32; // Bool64bitKey, last of the file's 33 sections
 
+#[derive(PartialEq)]
 pub enum Test {
     Bool(u32, u32),            // hash, default value: done when true
     Enum(u32, u32, u32),       // hash, default, final value: done at the last step
     Min(u32, u32, u32), // hash, default, threshold: at least that many (Gold Skulltula tokens, rupees)
     Parmi(u32, u32, Vec<u32>), // hash, default, values: a quest at one of these steps or later (a mask sold)
-    Gs(u64),                   // Gold Skulltula: its key, or the key + 2
+    Compte(usize, Vec<u32>), // N, flags: at least N of them set (the Nth of things the game does not tell apart)
+    Gs(u64),                 // Gold Skulltula: its key, or the key + 2
     Cle(u64),
     Pas(Box<Test>), // « pas TEST » : le jeu demande parfois qu'une chose ne soit pas encore faite
     Ou(Vec<Test>), // « A/B » : le même objet suivi par deux cases (vu depuis deux cartes), l'une suffit
@@ -73,6 +76,7 @@ pub const GENRES: &[(&str, &str, &str)] = &[
     ("jeu", "Mini-jeux", "Minigames"),
     ("echange", "Échanges", "Trades"),
     ("coffre", "Coffres", "Chests"),
+    ("boss", "Boss", "Bosses"),
     ("coeur", "Fragments de cœur", "Pieces of Heart"),
     ("fee", "Grandes fées", "Great Fairies"),
     ("haricot", "Haricots magiques", "Magic beans"),
@@ -91,6 +95,22 @@ impl Element {
     /// The name of its kind, in the chosen language.
     pub fn nom_genre(&self) -> &'static str {
         GENRES.get(self.rang_genre()).map_or("?", |g| t(g.1, g.2))
+    }
+    /// The name where nothing beside it says its kind (the list of items just done): the catalogue's names of a
+    /// chest, a Piece of Heart, a Heart Container, a Great Fairy, a magic bean, a Gold Skulltula or a trade are short
+    /// (the kind's heading says the rest), so the word of their kind goes before them.
+    pub fn nom_complet(&self) -> String {
+        let mot = match self.genre.as_str() {
+            "coffre" => t("Coffre", "Chest"),
+            "boss" => t("Réceptacle de cœur", "Heart Container"),
+            "coeur" => t("Fragment de cœur", "Piece of Heart"),
+            "fee" => t("Grande fée", "Great Fairy"),
+            "haricot" => t("Haricot magique", "Magic bean"),
+            "skulltula" => t("Skulltula d'or", "Gold Skulltula"),
+            "echange" => t("Échange", "Trade"),
+            _ => return self.nom().to_string(),
+        };
+        format!("{mot}{}{}", t(" : ", ": "), self.nom())
     }
     /// The name, in the chosen language.
     pub fn nom(&self) -> &str {
@@ -113,170 +133,11 @@ impl Element {
     pub fn parties(&self) -> [&str; 3] {
         let mut p = self.texte().splitn(3, '║');
         match (p.next(), p.next(), p.next()) {
-            (Some(r), Some(c), Some(d)) => [r, sans_age(c), d],
+            (Some(r), Some(c), Some(d)) => [r, c, d],
             (Some(d), _, _) => ["", "", d],
             _ => ["", "", ""],
         }
     }
-}
-
-/// Items only an adult uses, and only a child, lower case, French and English (the same lists as Longshot's
-/// Progress window, `view.ts`'s `ONE_AGE`, and the launcher's `ageless`).
-const ADULTE_SEUL: &[&str] = &[
-    "arc",
-    "arc des fées",
-    "fairy bow",
-    "grappin",
-    "super grappin",
-    "grappin long",
-    "hookshot",
-    "longshot",
-    "masse des titans",
-    "marteau",
-    "megaton hammer",
-    "bottes de plomb",
-    "iron boots",
-    "bottes des airs",
-    "hover boots",
-    "gantelets d'argent",
-    "silver gauntlets",
-    "gantelets d'or",
-    "golden gauntlets",
-    "tunique goron",
-    "goron tunic",
-    "tunique zora",
-    "zora tunic",
-    "bouclier miroir",
-    "mirror shield",
-    "flèches de feu",
-    "fire arrows",
-    "flèches de lumière",
-    "light arrows",
-    "épona",
-    "epona",
-];
-const ENFANT_SEUL: &[&str] = &[
-    "boomerang",
-    "lance-pierre",
-    "lance-pierre des fées",
-    "slingshot",
-    "fairy slingshot",
-];
-
-/// Conditions without their age when an item they need is that age's alone (« arc des fées · adulte » :
-/// « arc des fées »); an item that is one way of several (in « ou » or in brackets) does not tell the age.
-pub fn sans_age(conditions: &str) -> &str {
-    let Some(i) = conditions.rfind(" · ") else {
-        return conditions;
-    };
-    let (objets, age) = (&conditions[..i], &conditions[i + " · ".len()..]);
-    let seuls = match age {
-        "adulte" | "adult" | "as an adult" => ADULTE_SEUL,
-        "enfant" | "child" | "as a child" => ENFANT_SEUL,
-        _ => return conditions,
-    };
-    if objets
-        .split(", ")
-        .any(|x| seuls.contains(&x.trim().to_lowercase().as_str()))
-    {
-        objets
-    } else {
-        conditions
-    }
-}
-
-/// What an adult has already, the story's way to the Master Sword (the three stones, the Ocarina of Time and its song):
-/// what a line's needs need not say beside its age (the same list as Progress's `ADULT_HAS`).
-const ADULTE_A: &[&str] = &[
-    "ocarina",
-    "fairy ocarina",
-    "ocarina of time",
-    "ocarina des fées",
-    "ocarina du temps",
-    "song of time",
-    "chant du temps",
-    "zelda's lullaby",
-    "berceuse de zelda",
-    "saria's song",
-    "chant de saria",
-    "kokiri sword",
-    "épée kokiri",
-    "deku shield",
-    "bouclier mojo",
-    "goron bracelet",
-    "bracelet goron",
-    "kokiri emerald",
-    "émeraude kokiri",
-    "goron's ruby",
-    "rubis goron",
-    "zora's sapphire",
-    "saphir zora",
-];
-
-/// What fits on one line of a row (Progress: 60 characters).
-const BREF_MAX: usize = 60;
-
-/// A line's needs said short (Progress's `brief`): its first way (cut at « ou » / « or », after what is in brackets is
-/// taken off), without what an adult has already when it asks for an adult, then `sans_age`, then, past 60 characters,
-/// the first items and how many more. The detail keeps the whole text.
-pub fn bref(besoins: &str) -> String {
-    // what is in brackets off (« bombes (ou masse) » stays « bombes »)
-    let mut s = String::new();
-    let mut niveau = 0;
-    for c in besoins.chars() {
-        match c {
-            '(' => {
-                if niveau == 0 {
-                    s.truncate(s.trim_end().len());
-                }
-                niveau += 1;
-            }
-            ')' if niveau > 0 => niveau -= 1,
-            _ if niveau == 0 => s.push(c),
-            _ => {}
-        }
-    }
-    let s = s.split_whitespace().collect::<Vec<_>>().join(" ");
-    let fin = [" · ou ", " ou ", " · or ", " or "]
-        .iter()
-        .filter_map(|m| s.find(m))
-        .min()
-        .unwrap_or(s.len());
-    let voie = s[..fin].trim();
-    let age_at = voie.rfind(" · ");
-    let age = age_at.map_or("", |i| &voie[i..]);
-    if !matches!(age, " · adulte" | " · adult" | " · as an adult") {
-        return rangement::chaque_condition(&tenir(voie));
-    }
-    let objets: Vec<&str> = voie[..age_at.unwrap_or(0)]
-        .split(", ")
-        .filter(|x| !ADULTE_A.contains(&x.trim().to_lowercase().as_str()))
-        .collect();
-    let court = if objets.is_empty() {
-        age[" · ".len()..].to_string()
-    } else {
-        sans_age(&format!("{}{age}", objets.join(", "))).to_string()
-    };
-    rangement::chaque_condition(&tenir(&court))
-}
-
-/// `besoins` on one line: past `BREF_MAX`, the first items and « +N » for the rest (the age stays at the end).
-fn tenir(besoins: &str) -> String {
-    if besoins.chars().count() <= BREF_MAX {
-        return besoins.to_string();
-    }
-    let age_at = besoins.rfind(" · ");
-    let age = age_at.map_or("", |i| &besoins[i..]);
-    let objets: Vec<&str> = besoins[..age_at.unwrap_or(besoins.len())]
-        .split(", ")
-        .collect();
-    for n in (1..objets.len()).rev() {
-        let court = format!("{} +{}{age}", objets[..n].join(", "), objets.len() - n);
-        if court.chars().count() <= BREF_MAX {
-            return court;
-        }
-    }
-    besoins.to_string()
 }
 
 impl Catalogue {
@@ -374,7 +235,15 @@ fn nombre<T: std::str::FromStr>(t: Option<&&str>) -> Result<T, String> {
         .ok_or_else(|| format!("nombre attendu : {:?}", t))
 }
 
-/// « bool H D », « enum H D END », « min H D N », « parmi H D V… », « gs ID », « cle ID » (anything else: never done).
+/// « H1,H2… ».
+fn liste(t: Option<&&str>) -> Result<Vec<u32>, String> {
+    t.unwrap_or(&"")
+        .split(',')
+        .map(|v| nombre(Some(&v)))
+        .collect()
+}
+
+/// « bool H D », « enum H D END », « min H D N », « parmi H D V… », « count N H1,H2… », « gs ID », « cle ID » (anything else: never done).
 fn lire_test(texte: &str) -> Result<Test, String> {
     // the catalogue is written in English (the Longshot launcher's); the French words of earlier ones still read
     if let Some(reste) = texte
@@ -393,6 +262,14 @@ fn lire_test(texte: &str) -> Result<Test, String> {
         "bool" => Test::Bool(nombre(t.get(1))?, nombre(t.get(2))?),
         "enum" => Test::Enum(nombre(t.get(1))?, nombre(t.get(2))?, nombre(t.get(3))?),
         "min" => Test::Min(nombre(t.get(1))?, nombre(t.get(2))?, nombre(t.get(3))?),
+        "count" => {
+            let drapeaux = liste(t.get(2))?;
+            let n = nombre(t.get(1))?;
+            if n == 0 || n > drapeaux.len() {
+                return Err(format!("count {n} : {} drapeaux", drapeaux.len()));
+            }
+            Test::Compte(n, drapeaux)
+        }
         "gs" => Test::Gs(nombre(t.get(1))?),
         "key" | "cle" => Test::Cle(nombre(t.get(1))?),
         "oneof" | "parmi" => Test::Parmi(
@@ -465,6 +342,9 @@ pub fn lire_catalogue(texte: &str, origine: &str) -> Result<Catalogue, String> {
                     }
                     requis.push(exigences);
                 }
+                // a Heart Container (a boss's) is the heart line with a reward of its own: a Piece of Heart's name says what it gives
+                let boss = ch.get(9) == Some(&"heart")
+                    && !ch[3].split('║').next().unwrap_or("").is_empty();
                 c.elements.push(Element {
                     chapitre: nombre(ch.first()).map_err(erreur)?,
                     lieu: ch[1].into(),
@@ -484,6 +364,7 @@ pub fn lire_catalogue(texte: &str, origine: &str) -> Result<Catalogue, String> {
                         "minigame" => "jeu",
                         "trade" => "echange",
                         "chest" => "coffre",
+                        "heart" if boss => "boss",
                         "heart" => "coeur",
                         "fairy" => "fee",
                         "bean" => "haricot",
@@ -505,6 +386,7 @@ pub fn lire_catalogue(texte: &str, origine: &str) -> Result<Catalogue, String> {
     Ok(c)
 }
 
+#[derive(Clone)]
 pub struct Save {
     pub vals: HashMap<u32, u32>,
     pub cles: HashSet<u64>,
@@ -544,8 +426,9 @@ pub fn lire_save(d: &[u8]) -> Option<Save> {
     // of the file: a file cut before it, or whose list is still zeros, is still being written (None, read again later)
     let mut p = debut_cles.filter(|&p| p >= fin)?;
     loop {
-        let k = u64::from_le_bytes(d.get(p..p + 8)?.try_into().ok()?);
-        p += 8;
+        let fin_k = p.checked_add(8)?;
+        let k = u64::from_le_bytes(d.get(p..fin_k)?.try_into().ok()?);
+        p = fin_k;
         if k == 0 {
             break;
         }
@@ -563,7 +446,10 @@ pub fn lire_save(d: &[u8]) -> Option<Save> {
 /// `from H V O…` (the following ones only if step H was before V at the start); `key K`; `stock S N CAP` (a counter
 /// raised by N within CAP, or lowered for a negative N; CAP = `max:M` or `bag:H1=T1,H2=T2…[|base:B]`, the largest bag
 /// held); `fill S CAP`; `piece P L M` (a Piece of Heart: four make a heart); `container L M`; `heal L M`;
-/// `bottle OK1:ITEM1,… EMPTY FULL` (the first empty bottle filled; none empty: nothing filled).
+/// `bottle OK1:ITEM1,… EMPTY FULL` (the first empty bottle filled; none empty: nothing filled);
+/// `newbottle OK1:ITEM1,… HELD CONTENT` (one more bottle, holding CONTENT; all held already: refused);
+/// `upgrade A1&A2,B1&B2…` (a bag's next size after the largest held, its flags set; the largest held: nothing);
+/// `tally N H1,H2…` (flags set in order until N of them are); `need TEST` (refused unless the save meets TEST).
 pub fn completer(d: &[u8], e: &Element) -> Result<Vec<u8>, String> {
     let s = lire_save(d).ok_or(t("sauvegarde illisible", "unreadable save"))?;
     if verifie(&e.test, &s) {
@@ -678,6 +564,15 @@ pub fn completer(d: &[u8], e: &Element) -> Result<Vec<u8>, String> {
                     _ => true,
                 };
             }
+            "need" => {
+                if !verifie(&lire_test(&a[1..].join(" "))?, &s) {
+                    return Err(t(
+                        "coche d'abord la ligne d'avant : celles-ci se font dans l'ordre",
+                        "tick the line before this one first: these go in order",
+                    )
+                    .into());
+                }
+            }
             _ if !actif => {}
             "set" => poser(&mut out, n(a.get(1))?, n(a.get(2))?)?,
             "step" => {
@@ -745,6 +640,54 @@ pub fn completer(d: &[u8], e: &Element) -> Result<Vec<u8>, String> {
                         poser(&mut out, it, plein)?;
                         break;
                     }
+                }
+            }
+            "newbottle" => {
+                let (nombre_tenu, contenu) = (n(a.get(2))?, n(a.get(3))?);
+                let mut libre = None;
+                for paire in a.get(1).ok_or("?")?.split(',') {
+                    let (ok, it) = paire.split_once(':').ok_or("?")?;
+                    let (ok, it): (u32, u32) =
+                        (ok.parse().map_err(|_| "?")?, it.parse().map_err(|_| "?")?);
+                    if lire(&out, ok) == 0 {
+                        libre = Some((ok, it));
+                        break;
+                    }
+                }
+                let (ok, it) = libre.ok_or(t(
+                    "toutes les bouteilles sont déjà là",
+                    "every bottle is held already",
+                ))?;
+                poser(&mut out, ok, 1)?;
+                poser(&mut out, it, contenu)?;
+                let v = lire(&out, nombre_tenu).saturating_add(1);
+                poser(&mut out, nombre_tenu, v)?;
+            }
+            "upgrade" => {
+                let tailles = a
+                    .get(1)
+                    .ok_or("?")?
+                    .split(',')
+                    .map(|x| liste(Some(&x.replace('&', ",").as_str())))
+                    .collect::<Result<Vec<_>, _>>()?;
+                let suivante = tailles
+                    .iter()
+                    .rposition(|x| lire(&out, x[0]) != 0)
+                    .map_or(0, |i| i + 1);
+                for &h in tailles.get(suivante).into_iter().flatten() {
+                    poser(&mut out, h, 1)?;
+                }
+            }
+            "tally" => {
+                let (voulus, drapeaux) = (n(a.get(1))? as usize, liste(a.get(2))?);
+                let mis = drapeaux.iter().filter(|h| lire(&out, **h) != 0).count();
+                let libres: Vec<u32> = drapeaux
+                    .into_iter()
+                    .filter(|h| lire(&out, *h) == 0)
+                    .take(voulus.saturating_sub(mis))
+                    .collect();
+                for h in libres {
+                    poser(&mut out, h, 1)?;
                 }
             }
             autre => {
@@ -829,19 +772,16 @@ pub fn jeu_ouvert() -> bool {
 
 /// A slot, whatever copy of it was read: its folder with « save-work » read as « save » (the game writes the same
 /// slot to both), so two profiles or accounts with a `slot_00` each stay apart.
-fn identite_slot(p: &Path) -> String {
-    p.parent()
-        .map(|d| {
-            d.components()
-                .map(|c| match c.as_os_str().to_str() {
-                    Some("save-work") => std::ffi::OsStr::new("save"),
-                    _ => c.as_os_str(),
-                })
-                .collect::<PathBuf>()
-        })
-        .unwrap_or_default()
-        .to_string_lossy()
-        .into_owned()
+pub(crate) fn identite_slot(p: &Path) -> String {
+    let normalise = p.to_string_lossy().replace('\\', "/");
+    let mut parts: Vec<&str> = normalise.split('/').collect();
+    parts.pop(); // drop progress.sav
+    for part in &mut parts {
+        if *part == "save-work" {
+            *part = "save";
+        }
+    }
+    parts.join("/")
 }
 
 pub fn fait(e: &Element, s: &Save) -> bool {
@@ -862,6 +802,12 @@ fn verifie(t: &Test, s: &Save) -> bool {
         Test::Enum(h, d, f) => s.vals.get(h).unwrap_or(d) == f,
         Test::Min(h, d, n) => s.vals.get(h).unwrap_or(d) >= n,
         Test::Parmi(h, d, v) => v.contains(s.vals.get(h).unwrap_or(d)),
+        Test::Compte(n, l) => {
+            l.iter()
+                .filter(|h| s.vals.get(h).is_some_and(|v| *v != 0))
+                .count()
+                >= *n
+        }
         Test::Gs(k) => s.cles.contains(k) || s.cles.contains(&(k + 2)),
         Test::Cle(k) => s.cles.contains(k),
         Test::Pas(t) => !verifie(t, s),
@@ -1100,7 +1046,7 @@ impl Recent {
     /// « Name (location) », in the chosen language.
     pub fn texte(&self, cat: &Catalogue) -> String {
         let e = &cat.elements[self.element];
-        format!("{} ({})", e.nom(), cat.nom_lieu(&e.lieu))
+        format!("{} ({})", e.nom_complet(), cat.nom_lieu(&e.lieu))
     }
 }
 
@@ -1201,6 +1147,15 @@ pub fn charger_catalogue(donne: Option<PathBuf>) -> Result<Catalogue, String> {
     }
 }
 
+/// A save slot entry shown in the slot picker (local or fetched from a remote server).
+#[derive(Clone, Debug)]
+pub struct Emplacement {
+    pub cle: String,
+    pub chemin: PathBuf,
+    pub date: Option<u64>,
+    pub lieu: Option<String>,
+}
+
 /// The save shown: its file, when it was written, what it holds and what is done (one boolean per item).
 pub struct Etat {
     pub chemin: PathBuf,
@@ -1210,7 +1165,7 @@ pub struct Etat {
     pub lieu: Option<String>, // where Link is, from the caption.sav of the same slot
 }
 
-/// Follows the most recent save (or the given one): `tick` reads it again when it changes and notes what was just done.
+/// Follows the most recent save (or the given one, or a remote server): `tick` reads it again when it changes and notes what was just done.
 pub struct Suivi {
     pub cat: Catalogue,
     pub actuel: Option<Etat>,
@@ -1223,6 +1178,8 @@ pub struct Suivi {
     avant: HashMap<String, Vec<bool>>, // per slot: what was done at the last read
     vu: Option<(PathBuf, SystemTime, u64)>,
     dates: HashMap<PathBuf, u64>, // per slot: the caption's last date read, while the game rewrites it
+    client: Option<reseau::Client>,
+    rev_reseau: u64,
 }
 
 /// `date_vignette`, but a caption.sav the game is rewriting (there, unreadable) keeps the date last read for it: the
@@ -1250,6 +1207,31 @@ impl Suivi {
             avant: HashMap::new(),
             vu: None,
             dates: HashMap::new(),
+            client: None,
+            rev_reseau: 0,
+        }
+    }
+
+    /// Switches between remote network mode (`Some((addr, token))`) and local mode (`None`).
+    pub fn connecter(&mut self, cible: Option<(String, String)>) {
+        self.actuel = None;
+        self.vu = None;
+        self.rev_reseau = 0;
+        self.client = cible
+            .filter(|(a, _)| !a.trim().is_empty())
+            .map(|(a, j)| reseau::Client::demarrer(a, j, self.slot.clone()));
+    }
+
+    /// The active network client, if in remote mode.
+    pub fn distant(&self) -> Option<&reseau::Client> {
+        self.client.as_ref()
+    }
+
+    /// Updates the chosen slot filter (for both local and remote modes).
+    pub fn definir_slot(&mut self, slot: Option<String>) {
+        self.slot = slot.clone();
+        if let Some(c) = &self.client {
+            c.definir_slot(slot);
         }
     }
 
@@ -1260,6 +1242,13 @@ impl Suivi {
     /// each through a temporary file. A failure after the first replacement says which file changed. Says where the
     /// copies went.
     pub fn cocher(&mut self, k: usize, montre: &Path) -> Result<String, String> {
+        if self.client.is_some() {
+            return Err(t(
+                "le mode réseau est en lecture seule",
+                "network mode is read only",
+            )
+            .into());
+        }
         if jeu_ouvert() {
             return Err(t(
                 "Ferme le jeu avant de modifier la sauvegarde : il écrirait la sienne par-dessus.",
@@ -1359,28 +1348,84 @@ impl Suivi {
         if siens.is_empty() { tous } else { siens }
     }
 
-    /// Every slot found, the most recent first: (key for `slot`, its most recent copy, the date the game wrote).
-    pub fn emplacements(&self) -> Vec<(String, PathBuf, Option<u64>)> {
-        let mut out: Vec<(String, PathBuf, Option<u64>)> = vec![];
+    /// Every slot found, the most recent first: key for `slot`, most recent copy, date the game wrote, and location.
+    pub fn emplacements(&self) -> Vec<Emplacement> {
+        if let Some(client) = &self.client {
+            return client.emplacements();
+        }
+        let mut out: Vec<Emplacement> = vec![];
         let tous = match &self.dossier {
             Some(d) => progress_dans(d),
             None => candidats(),
         };
         for p in tous {
             let (cle, d) = (identite_slot(&p), date_vignette(&p));
-            match out.iter_mut().find(|e| e.0 == cle) {
-                Some(e) if d > e.2 => (e.1, e.2) = (p, d),
+            match out.iter_mut().find(|e| e.cle == cle) {
+                Some(e) if d > e.date => {
+                    e.lieu = lieu_du_jeu(&p, &self.cat);
+                    e.chemin = p;
+                    e.date = d;
+                }
                 Some(_) => {}
-                None => out.push((cle, p, d)),
+                None => {
+                    let lieu = lieu_du_jeu(&p, &self.cat);
+                    out.push(Emplacement {
+                        cle,
+                        chemin: p,
+                        date: d,
+                        lieu,
+                    });
+                }
             }
         }
-        out.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| a.1.cmp(&b.1)));
+        out.sort_by(|a, b| b.date.cmp(&a.date).then_with(|| a.chemin.cmp(&b.chemin)));
         out
+    }
+
+    fn appliquer_save(
+        &mut self,
+        cle: String,
+        chemin: PathBuf,
+        quand: SystemTime,
+        save: Save,
+        lieu: Option<String>,
+    ) {
+        let faits: Vec<bool> = self.cat.elements.iter().map(|e| fait(e, &save)).collect();
+        if let Some(prec) = self.avant.get(&cle) {
+            for (k, (&f, &g)) in faits.iter().zip(prec).enumerate() {
+                if f && !g {
+                    self.recents.push(Recent { element: k });
+                }
+            }
+            self.recents.drain(..self.recents.len().saturating_sub(20));
+        }
+        self.avant.insert(cle, faits.clone());
+        self.actuel = Some(Etat {
+            chemin,
+            quand,
+            save,
+            faits,
+            lieu,
+        });
     }
 
     /// Reads again if the most recent save changed; true if the display must change. A file the game is still
     /// writing (unreadable) is read at the next round; the previous state stays on screen.
     pub fn tick(&mut self) -> bool {
+        if let Some(client) = &self.client {
+            let Some(recu) = client.prendre_si_nouveau(&mut self.rev_reseau) else {
+                return false;
+            };
+            match recu {
+                Some(s) => {
+                    self.appliquer_save(s.cle, s.chemin, s.quand, s.save, s.lieu);
+                    return true;
+                }
+                None => {
+                    return self.actuel.take().is_some();
+                }
+            }
+        }
         let plus_recent = match &self.fixe {
             Some(p) => date(p).map(|d| (p.clone(), d)),
             None => self
@@ -1408,26 +1453,10 @@ impl Suivi {
             }
             return false;
         };
-        let faits: Vec<bool> = self.cat.elements.iter().map(|e| fait(e, &save)).collect();
-        let cle = identite_slot(&p);
-        if let Some(prec) = self.avant.get(&cle) {
-            for (k, (&f, &g)) in faits.iter().zip(prec).enumerate() {
-                if f && !g {
-                    self.recents.push(Recent { element: k });
-                }
-            }
-            self.recents.drain(..self.recents.len().saturating_sub(20));
-        }
-        self.avant.insert(cle, faits.clone());
         self.vu = Some((p.clone(), t, taille));
         let lieu = lieu_du_jeu(&p, &self.cat);
-        self.actuel = Some(Etat {
-            chemin: p,
-            quand: t,
-            save,
-            faits,
-            lieu,
-        });
+        let cle = identite_slot(&p);
+        self.appliquer_save(cle, p, t, save, lieu);
         true
     }
 
@@ -1462,75 +1491,16 @@ impl Suivi {
 mod tests {
     use super::*;
 
+    /// What a line needs fits on one line of the window, said as Progress says it.
     #[test]
-    fn les_conditions_taisent_l_age_qu_un_objet_dit_deja() {
-        assert_eq!(sans_age("arc des fées · adulte"), "arc des fées");
-        assert_eq!(
-            sans_age("Iron Boots, Zora Tunic · as an adult"),
-            "Iron Boots, Zora Tunic"
-        );
-        assert_eq!(
-            sans_age("Gerudo Pass, Hookshot · as an adult"),
-            "Gerudo Pass, Hookshot"
-        );
-        assert_eq!(sans_age("boomerang · enfant"), "boomerang");
-        // no item of one age, one way of two, the other age's item
-        assert_eq!(
-            sans_age("lunettes de vérité · adulte"),
-            "lunettes de vérité · adulte"
-        );
-        assert_eq!(
-            sans_age("bombes (ou masse des titans) · adulte"),
-            "bombes (ou masse des titans) · adulte"
-        );
-        assert_eq!(
-            sans_age("Fairy Bow or Din's Fire · as an adult"),
-            "Fairy Bow or Din's Fire · as an adult"
-        );
-        assert_eq!(sans_age("grappin · enfant"), "grappin · enfant");
-        assert_eq!(sans_age("adulte"), "adulte");
-    }
-
-    /// Progress's test « a value cell says a line's needs short »: first way, nothing in brackets, nothing an adult has already.
-    #[test]
-    fn un_besoin_se_dit_court() {
-        assert_eq!(
-            bref("Ocarina · as an adult (to learn the Song of Storms)"),
-            "As an adult"
-        );
-        assert_eq!(
-            bref("ocarina · adulte (pour apprendre le chant des tempêtes)"),
-            "Adulte"
-        );
-        // the boots tell the age
-        assert_eq!(
-            bref("Song of Time, Iron Boots, Zora Tunic, Gerudo Pass · adult"),
-            "Iron Boots, Zora Tunic, Gerudo Pass"
-        );
-        assert_eq!(
-            bref("Zelda's Lullaby (on the boat), bombs, Lenses of Truth · as an adult"),
-            "Bombs, Lenses of Truth · As an adult"
-        );
-        assert_eq!(
-            bref("Goron Bracelet (or Gauntlets) · as an adult"),
-            "As an adult"
-        );
-        // a child needs the lullaby said
-        assert_eq!(
-            bref("bombs (or Bombchus, or Megaton Hammer), Zelda's Lullaby"),
-            "Bombs, Zelda's Lullaby"
-        );
-        assert_eq!(
-            bref("Boomerang (as a child) or Hookshot (as an adult)"),
-            "Boomerang"
-        );
-        // one line, and how many more
-        assert_eq!(
-            bref(
-                "Zelda's Lullaby, Saria's Song, Epona's Song, Sun's Song, Song of Time, Song of Storms"
-            ),
-            "Zelda's Lullaby, Saria's Song, Epona's Song, Sun's Song +2"
-        );
+    fn un_besoin_tient_sur_une_ligne() {
+        let c = charger_catalogue(None).unwrap();
+        for e in &c.elements {
+            for note in [&e.note, &e.note_en] {
+                let besoins = note.split('║').nth(1).unwrap_or("");
+                assert!(besoins.chars().count() <= 43, "{besoins}");
+            }
+        }
     }
 
     /// The same chest seen from two maps (« A/B »): either field makes it done ; « pas X » is the opposite of X.
@@ -1799,6 +1769,156 @@ mod tests {
         );
     }
 
+    /// A save holding `vals` and no key (test helper).
+    fn save_de(vals: &[(u32, u32)]) -> Vec<u8> {
+        let fin = 0x20 + (vals.len() + 3) * 8;
+        let mut d = vec![0u8; 0x20];
+        d[..4].copy_from_slice(&MAGIC.to_le_bytes());
+        d[8..12].copy_from_slice(&(fin as u32).to_le_bytes());
+        let cles = [(0, SECTION_CLES), (CLES_HASH, fin as u32), (0, 33)];
+        for (h, v) in vals.iter().chain(&cles) {
+            d.extend(h.to_le_bytes());
+            d.extend(v.to_le_bytes());
+        }
+        d.extend(0u64.to_le_bytes());
+        d
+    }
+
+    /// The catalogue's line called `nom` in English, of kind `genre`.
+    fn du_catalogue<'a>(c: &'a Catalogue, genre: &str, nom: &str) -> &'a Element {
+        c.elements
+            .iter()
+            .find(|e| e.genre == genre && e.libelle_en == nom)
+            .unwrap_or_else(|| panic!("{nom}"))
+    }
+
+    /// The ten Big Poes: the game sets none of their flags, only the Poe Collector's points (100 a poe) say how many
+    /// were sold. Ticked, they go in order, and a poe ticked then sold counts once.
+    #[test]
+    fn les_gros_spectres_se_comptent_aux_points_du_collectionneur() {
+        const POINTS: u32 = 3812654318;
+        let c = charger_catalogue(None).unwrap();
+        let poes: Vec<&Element> = c.elements.iter().filter(|e| e.genre == "spectre").collect();
+        assert_eq!(poes.len(), 10);
+        let Test::Ou(voies) = &poes[9].test else {
+            panic!("points or flags")
+        };
+        let Test::Compte(10, drapeaux) = &voies[1] else {
+            panic!("all ten flags")
+        };
+        let faits = |s: &Save| poes.iter().filter(|e| fait(e, s)).count();
+        for vendus in [0, 1, 7, 10] {
+            let s = Save {
+                vals: HashMap::from([(POINTS, vendus * 100)]),
+                cles: HashSet::new(),
+            };
+            assert_eq!(faits(&s), vendus as usize);
+        }
+        // one sold, all that a poe needs held: the third is refused, the second ticks, and the sale that follows adds none
+        let mut vals: Vec<(u32, u32)> = vec![(POINTS, 100), (3718673355, 0)];
+        vals.extend(drapeaux.iter().map(|&h| (h, 0)));
+        for ex in poes[1].requis[0].iter() {
+            match ex[0] {
+                Test::Bool(h, _) => vals.push((h, 1)),
+                Test::Enum(h, _, fini) => vals.push((h, fini)),
+                _ => panic!("a requirement of another kind"),
+            }
+        }
+        for bouteille in [2101927798, 517805642, 3087823016, 3837899260] {
+            vals.push((bouteille, 0));
+        }
+        let d = save_de(&vals);
+        assert!(faisable(poes[2], &lire_save(&d).unwrap()));
+        assert!(completer(&d, poes[2]).is_err(), "out of order");
+        let mut s = lire_save(&completer(&d, poes[1]).unwrap()).unwrap();
+        assert_eq!((faits(&s), s.vals[&POINTS]), (2, 100));
+        s.vals.insert(POINTS, 200);
+        assert_eq!(faits(&s), 2);
+    }
+
+    #[test]
+    fn un_compte_impossible_est_refuse_a_la_lecture() {
+        for t in ["count 0 1,2", "count 3 1,2", "count 1 ", "count 1 1,x"] {
+            assert!(lire_test(t).is_err(), "{t}");
+        }
+        assert!(lire_test("count 2 1,2").is_ok());
+    }
+
+    /// A finished game can keep its last two quest steps short of their end, and nothing ever ends the Lens's quest.
+    #[test]
+    fn la_fin_du_jeu_et_le_monocle_se_lisent_a_leur_drapeau() {
+        let c = charger_catalogue(None).unwrap();
+        let s = Save {
+            vals: HashMap::from([(3029741550, 1), (2145559986, 1)]), // IsGameClear, IsGet.Armor_GlassTruth
+            cles: HashSet::new(),
+        };
+        for (genre, nom) in [
+            ("histoire", "Light and Darkness"),
+            ("histoire", "Escaping Ganondorf's Collapsing Castle"),
+            ("quete", "Getting the Lenses of Truth"),
+        ] {
+            assert!(fait(du_catalogue(&c, genre, nom), &s), "{nom}");
+        }
+    }
+
+    /// A bottle given takes the first free slot; a bag won is the next size, filled; nothing past the last one.
+    #[test]
+    fn une_bouteille_et_un_sac_gagnes_sont_donnes() {
+        let c = lire_catalogue(
+            "#chapitre\t0\tUn\tOne\n\
+             0\tF\tB\t\tbool 1 0\t\t\t\t\t\tset 1 1 ; newbottle 11:12,21:22 30 7\n\
+             0\tF\tS\t\tbool 1 0\t\t\t\t\t\tset 1 1 ; upgrade 41&42,51&52 ; fill 60 bag:51=30,41=20\n",
+            "essai",
+        )
+        .unwrap();
+        let apres = |vals: &[(u32, u32)], k: usize| {
+            completer(&save_de(vals), &c.elements[k]).map(|d| lire_save(&d).unwrap().vals)
+        };
+        let bouteilles = |a, b| [(1, 0), (11, a), (12, 9), (21, b), (22, 0), (30, a + b)];
+        let v = apres(&bouteilles(1, 0), 0).unwrap();
+        assert_eq!((v[&12], v[&21], v[&22], v[&30]), (9, 1, 7, 2));
+        assert!(apres(&bouteilles(1, 1), 0).is_err(), "no slot left");
+        let sacs = |a, b| [(1, 0), (41, a), (42, a), (51, b), (52, b), (60, 3)];
+        for (avant, attendu) in [
+            ((0, 0), (1, 0, 20)),
+            ((1, 0), (1, 1, 30)),
+            ((1, 1), (1, 1, 30)),
+        ] {
+            let v = apres(&sacs(avant.0, avant.1), 1).unwrap();
+            assert_eq!((v[&42], v[&52], v[&60]), attendu);
+        }
+    }
+
+    /// Every effect of the catalogue is one `completer` knows.
+    #[test]
+    fn les_effets_du_catalogue_sont_connus() {
+        let c = charger_catalogue(None).unwrap();
+        for e in &c.elements {
+            for op in e.effets.split(';').map(str::trim).filter(|o| !o.is_empty()) {
+                let connus = [
+                    "from",
+                    "set",
+                    "step",
+                    "key",
+                    "stock",
+                    "fill",
+                    "piece",
+                    "container",
+                    "heal",
+                    "bottle",
+                    "newbottle",
+                    "upgrade",
+                    "tally",
+                    "need",
+                ];
+                assert!(connus.contains(&op.split(' ').next().unwrap()), "{op}");
+                if let Some(test) = op.strip_prefix("need ") {
+                    assert!(lire_test(test).is_ok_and(|t| t != Test::Jamais), "{op}");
+                }
+            }
+        }
+    }
+
     /// The same slot read from « save » or « save-work » is one slot; two profiles are two.
     #[test]
     fn un_slot_par_profil() {
@@ -1832,16 +1952,30 @@ mod tests {
         date_vignette(&dossier.join("progress.sav"))
     }
 
+    /// The bosses' Heart Containers are a kind of their own (after the chests), each giving a container; the Pieces
+    /// of Heart stay apart.
+    #[test]
+    fn les_receptacles_font_le_groupe_boss() {
+        let c = charger_catalogue(None).unwrap();
+        let boss: Vec<&Element> = c.elements.iter().filter(|e| e.genre == "boss").collect();
+        assert_eq!(boss.len(), 8);
+        for e in &boss {
+            assert!(
+                e.effets.contains("container "),
+                "{}: {}",
+                e.libelle_en,
+                e.effets
+            );
+        }
+        assert_eq!(GENRES[boss[0].rang_genre() - 1].0, "coffre");
+    }
+
     /// Every Piece of Heart line gives exactly one Piece of Heart when ticked, minigame rewards included (Fishing Pond
     /// and the Lab Diving Test are given by the minigame's code, not by a scene).
     #[test]
     fn chaque_fragment_de_coeur_en_donne_un() {
         let c = charger_catalogue(None).unwrap();
-        let fragments: Vec<&Element> = c
-            .elements
-            .iter()
-            .filter(|e| e.libelle_en.starts_with("Piece of Heart"))
-            .collect();
+        let fragments: Vec<&Element> = c.elements.iter().filter(|e| e.genre == "coeur").collect();
         assert!(fragments.len() >= 36);
         for e in fragments {
             let n = e
@@ -1873,15 +2007,19 @@ mod tests {
         s.slot = None;
         let liste = s.emplacements();
         assert_eq!(liste.len(), 2);
-        assert!(liste[0].1.ends_with("save-work/acc/slot_00/progress.sav"));
-        assert!(liste[1].1.ends_with("save/acc/slot_05/progress.sav"));
+        assert!(
+            liste[0]
+                .chemin
+                .ends_with("save-work/acc/slot_00/progress.sav")
+        );
+        assert!(liste[1].chemin.ends_with("save/acc/slot_05/progress.sav"));
         assert_eq!(s.fichiers().len(), 3);
-        s.slot = Some(liste[1].0.clone());
-        assert_eq!(s.fichiers(), [liste[1].1.clone()]);
+        s.slot = Some(liste[1].cle.clone());
+        assert_eq!(s.fichiers(), [liste[1].chemin.clone()]);
         s.slot = Some("ailleurs".into());
         assert_eq!(s.fichiers().len(), 3);
         if !anglais() {
-            assert_eq!(texte_date(liste[0].2.unwrap()), "29/11/2026 21:05");
+            assert_eq!(texte_date(liste[0].date.unwrap()), "29/11/2026 21:05");
         }
     }
 
