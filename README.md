@@ -86,7 +86,7 @@ It follows the most recent save. To follow another slot, click the slot name at 
 ## Using it
 
 - **Feasible / Left / All**, above the list: what you can do now, everything not done (what is behind a magic bean
-  waits until the bean is planted), or the whole game with what is done.
+  waits until the bean is planted), or the whole game, what is done last in each group.
 - **Rewards filter**, next to them: tick the kinds of reward to list (one-off items, Pieces of Heart and containers, Gold
   Skulltulas, Great Fairy gifts, rupees, keys and dungeon items, ammo and upgrades, everything else); all are ticked at
   start, and the button shows how many are.

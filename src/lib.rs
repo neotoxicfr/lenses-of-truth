@@ -1970,6 +1970,23 @@ mod tests {
         assert_eq!(GENRES[boss[0].rang_genre() - 1].0, "coffre");
     }
 
+    /// An area lists its lines' names kind by kind: two of a kind there never have the same one, in either language.
+    /// Borrowing a mask at the Happy Mask Shop and paying for it both read « Keaton Mask », as if it counted twice.
+    #[test]
+    fn deux_lignes_d_une_meme_liste_n_ont_jamais_le_meme_nom() {
+        let c = charger_catalogue(None).unwrap();
+        let mut vus = std::collections::HashSet::new();
+        for e in &c.elements {
+            let liste = if e.lieu == "Story" { &e.lieu } else { &e.zone };
+            for (langue, nom) in [("fr", &e.libelle), ("en", &e.libelle_en)] {
+                assert!(
+                    vus.insert((langue, liste, &e.genre, nom.to_lowercase())),
+                    "{langue}: {nom} twice in {liste}"
+                );
+            }
+        }
+    }
+
     /// Every Piece of Heart line gives exactly one Piece of Heart when ticked, minigame rewards included (Fishing Pond
     /// and the Lab Diving Test are given by the minigame's code, not by a scene).
     #[test]
