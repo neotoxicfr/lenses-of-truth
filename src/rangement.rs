@@ -178,10 +178,11 @@ pub fn ranger<'a>(
         }
     }
     for z in &mut zones {
-        // by kind, then done or feasible first, then chapter (a stable sort: catalogue order after that)
+        // by kind, then what is feasible, what is not yet, what is done (Progress's order), then chapter (a stable
+        // sort: catalogue order after that)
         z.lignes.sort_by_key(|&i| {
             let x = &cat.elements[i];
-            (x.rang_genre(), !(faits[i] || possibles[i]), x.chapitre)
+            (x.rang_genre(), faits[i], !possibles[i], x.chapitre)
         });
     }
     zones.sort_by_key(|z| {
@@ -406,12 +407,17 @@ mod tests {
     fn tout_montre_le_jeu_entier_fait_compris() {
         let c = cat();
         let r = lancer(&c, None, Afficher::Tout, "");
-        // kinds in their order (quest before chest), done or feasible first inside a kind
+        // kinds in their order (quest before chest), what is done last inside a kind
         assert_eq!(lignes(&r, "KokiriForest"), vec![6, 4, 5]);
         assert_eq!(lignes(&r, "Market"), vec![9]);
         assert_eq!(lignes(&r, "HyruleField"), vec![8, 7]);
         let z = r.zones.iter().find(|z| z.cle == "KokiriForest").unwrap();
         assert_eq!((z.faits, z.possibles, z.total), (1, 2, 3));
+        // what is done goes after what is not feasible yet, even from an earlier chapter
+        let (mut f, mut p) = etat(&c);
+        (f[7], f[8], p[7], p[8]) = (true, false, false, false);
+        let r = ranger(&c, &f, &p, 1, None, Afficher::Tout, "", &[true; 8]);
+        assert_eq!(lignes(&r, "HyruleField"), vec![8, 7]);
     }
 
     #[test]
