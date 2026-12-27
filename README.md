@@ -30,7 +30,7 @@ for it.
 
 | | |
 |---|---|
-| 📦 **The whole 100 %** | 427 items: every chest one by one, Gold Skulltulas, Pieces of Heart and Heart Containers, Great Fairies, Big Poes, magic beans, the Skulltula House and minigame rewards, the trading sequences, the story and the side quests. |
+| 📦 **The whole 100 %** | 428 items: every chest one by one, Gold Skulltulas, Pieces of Heart and Heart Containers, Great Fairies, Big Poes, magic beans, the Skulltula House and minigame rewards, the trading sequences, the story and the side quests. |
 | ● 🔒 ✓ **Feasible now** | Each item checks its requirements against your save: what you can get (an item, a song, the adult age, a place reached, story progress), not what you hold right now, so a line does not hide just because you need to buy something or plant a bean first. The default view shows only what you can do now. |
 | 🔎 **Checked against the game** | Every item, its place, requirements and reward were checked against the game's own data. What only playing can settle is listed in [docs/in-game-checks.md](docs/in-game-checks.md). |
 | 📊 **Done / feasible / total** | Double progress bars and counts such as `7/13 +2`: what you have done out of the total, and what you could do right now. |
@@ -98,8 +98,8 @@ It follows the most recent save. To follow another slot, click the slot name at 
 - **The header**: the save followed, when it was saved, hearts, magic, Skulltulas, rupees, where you are, and a gear
   for the settings; the bar under it says in words what is done, feasible now and not yet.
 - **Search**: by item, place or anything in the description.
-- **Settings** (the gear): language (Auto, English, French), updates, network mode, the save folder, and *Change
-  the save*.
+- **Settings** (the gear): language (Auto, English, French), what chests hold (shown, or hidden so that a chest shows by
+  its place alone), updates, network mode, the save folder, and *Change the save*.
 - **Network mode** (strictly read-only, opt-in per session): run a server on the machine playing Longshot and follow
   your saves live from another machine on the network (default TCP port `24742`). The server generates a random pairing
   token that clients must present; unauthenticated connections receive no answer and full local paths are never sent.
@@ -134,7 +134,7 @@ game writes. *Change the save* writes them only when you ask locally, with the g
 keeps to what your save can do now; *Left* and *All* show what comes later too.
 
 **Where do the requirements come from?** From the game's own data: what each place holds, what each event gives and
-asks for. Each of the 427 items was checked this way, and what was seen in game comes first. What the data cannot
+asks for. Each of the 428 items was checked this way, and what was seen in game comes first. What the data cannot
 settle (often what the program decides as you play) waits in [docs/in-game-checks.md](docs/in-game-checks.md),
 place by place, each point saying where to go and what to look at.
 
@@ -182,7 +182,7 @@ catalogue.tsv ─────┴──────────► what is feasib
 - **Saves.** A header, then (hash, value) pairs grouped in sections, then the 64-bit keys of the objects already
   taken in the world. `src/lib.rs` picks the most recently written `progress.sav`, reads it, and tells for each item
   whether it is done and whether it is feasible.
-- **Catalogue.** `catalogue.tsv` holds the 427 items, one per line: chapter, area, name and how to get it (French and
+- **Catalogue.** `catalogue.tsv` holds the 428 items, one per line: chapter, area, name and how to get it (French and
   English), the "done" test (a save flag, a quest step, a placed object), the "feasible" tests (paths, each a list
   of requirements, each a set of alternatives) and what the game writes when it is done (the same catalogue as the
   Longshot launcher's). It is built into the program; `--catalogue PATH` loads another one,
@@ -198,7 +198,7 @@ catalogue.tsv ─────┴──────────► what is feasib
 | `src/main.rs` | The window |
 | `src/theme.rs` | Longshot launcher look |
 | `src/bin/lenses-of-truth-console.rs` | Text version |
-| `catalogue.tsv` | The 427 items, their requirements and the kind of reward each gives (last column) |
+| `catalogue.tsv` | The 428 items, their requirements and the kind of reward each gives (last column) |
 | `assets/` | Icon (`.png`, `.ico`, `.res`), Linux menu entry, Inter fonts |
 | `scripts/` | Local checks, Linux install, icon drawing |
 
