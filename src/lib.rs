@@ -55,6 +55,8 @@ pub struct Element {
     pub effets: String,
     /// What it gives, as a key of `rangement::RECOMPENSES` (column 12; empty: « other »).
     pub recompense: String,
+    /// A chest's name by its place, French and English (columns 13 and 14), when its own says what it holds.
+    pub endroit: [String; 2],
     /// What you need to do it: paths (one is enough), each a list of requirements
     /// (all needed), each a choice of tests. Empty: nothing to check.
     pub requis: Vec<Vec<Vec<Test>>>,
@@ -112,9 +114,15 @@ impl Element {
         };
         format!("{mot}{}{}", t(" : ", ": "), self.nom())
     }
-    /// The name, in the chosen language.
+    /// The name, in the chosen language: a chest's is its place when what chests hold is hidden.
     pub fn nom(&self) -> &str {
-        if anglais() && !self.libelle_en.is_empty() {
+        self.nom_si(coffres_ouverts())
+    }
+    fn nom_si(&self, contenu: bool) -> &str {
+        let endroit = &self.endroit[anglais() as usize];
+        if !contenu && self.genre == "coffre" && !endroit.is_empty() {
+            endroit
+        } else if anglais() && !self.libelle_en.is_empty() {
             &self.libelle_en
         } else {
             &self.libelle
@@ -129,10 +137,15 @@ impl Element {
         }
     }
     /// The note in its three parts, in the chosen language: reward, conditions, detail (the catalogue writes
-    /// « reward║conditions║detail »; a note without ║ is all detail). Each may be empty.
+    /// « reward║conditions║detail »; a note without ║ is all detail). Each may be empty; a chest's reward is when what
+    /// chests hold is hidden.
     pub fn parties(&self) -> [&str; 3] {
+        self.parties_si(coffres_ouverts())
+    }
+    fn parties_si(&self, contenu: bool) -> [&str; 3] {
         let mut p = self.texte().splitn(3, '║');
         match (p.next(), p.next(), p.next()) {
+            (Some(_), Some(c), Some(d)) if !contenu && self.genre == "coffre" => ["", c, d],
             (Some(r), Some(c), Some(d)) => [r, c, d],
             (Some(d), _, _) => ["", "", d],
             _ => ["", "", ""],
@@ -170,6 +183,20 @@ static ANGLAIS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::n
 
 pub fn anglais() -> bool {
     ANGLAIS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Do chests say what they hold in the original game? Yes unless the « coffres=non » setting hides it (Progress's Show
+/// what chests hold): not to know in advance, nor read the wrong thing with a randomizer.
+static COFFRES_OUVERTS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+pub fn coffres_ouverts() -> bool {
+    COFFRES_OUVERTS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Applies the « coffres » setting.
+pub fn appliquer_coffres() {
+    let oui = lire_reglage("coffres").as_deref() != Some("non");
+    COFFRES_OUVERTS.store(oui, std::sync::atomic::Ordering::Relaxed);
 }
 
 /// The text in the chosen language.
@@ -375,6 +402,7 @@ pub fn lire_catalogue(texte: &str, origine: &str) -> Result<Catalogue, String> {
                     test: lire_test(ch[4]).map_err(erreur)?,
                     effets: ch.get(10).unwrap_or(&"").to_string(),
                     recompense: ch.get(11).unwrap_or(&"").to_string(),
+                    endroit: [12, 13].map(|i| ch.get(i).unwrap_or(&"").to_string()),
                     requis,
                 });
             }
@@ -1578,6 +1606,7 @@ mod tests {
             test: Test::Jamais,
             effets: String::new(),
             recompense: String::new(),
+            endroit: Default::default(),
             requis: vec![],
         };
         assert!(faisable(&e, &save));
@@ -1858,6 +1887,50 @@ mod tests {
             ("quete", "Getting the Lenses of Truth"),
         ] {
             assert!(fait(du_catalogue(&c, genre, nom), &s), "{nom}");
+        }
+    }
+
+    /// A chest is done once opened, whatever Link owns (a randomizer gives its item elsewhere).
+    #[test]
+    fn un_coffre_se_lit_a_sa_seule_ouverture() {
+        let c = charger_catalogue(None).unwrap();
+        // the items of the big chests (IsGet.*): slingshot, sword, bomb bag, boomerang, hookshot, bow, hammer, iron boots,
+        // longshot, Lens, hover boots, silver gauntlets, mirror shield, Ice Arrows, golden gauntlets
+        let objets = [
+            247607009, 1079872015, 2789154349, 2135745421, 4288212312, 1777084606, 1915219928,
+            1604423910, 950969275, 2145559986, 285853984, 2279968227, 1978224194, 1552887961,
+            1056005828,
+        ];
+        let s = Save {
+            vals: objets.map(|h| (h, 1)).into(),
+            cles: HashSet::new(),
+        };
+        for e in c.elements.iter().filter(|e| e.genre == "coffre") {
+            assert!(!fait(e, &s), "{}", e.libelle_en);
+        }
+        for h in objets {
+            assert!(
+                c.elements
+                    .iter()
+                    .any(|e| e.effets.contains(&format!("set {h} 1"))),
+                "{h}"
+            );
+        }
+    }
+
+    /// With what chests hold hidden, a chest gives neither its reward nor a name that says it; the other lines are as ever.
+    #[test]
+    fn un_coffre_cache_ne_dit_pas_ce_qu_il_contient() {
+        let c = charger_catalogue(None).unwrap();
+        let arc = du_catalogue(&c, "coffre", "Fairy Bow");
+        assert_eq!(arc.nom_si(true), arc.libelle);
+        assert_eq!(arc.nom_si(false), arc.endroit[0]);
+        assert!(!arc.endroit[0].is_empty() && !arc.endroit[1].is_empty());
+        for e in &c.elements {
+            let ([r, n, d], [cr, cn, cd]) = (e.parties_si(true), e.parties_si(false));
+            assert_eq!((n, d), (cn, cd));
+            assert_eq!(cr, if e.genre == "coffre" { "" } else { r });
+            assert!(e.genre == "coffre" || e.nom_si(false) == e.nom_si(true));
         }
     }
 

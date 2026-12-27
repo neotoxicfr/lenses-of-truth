@@ -243,6 +243,7 @@ fn main() {
         .and_then(|v| v.to_str()?.parse().ok())
         .unwrap_or(LIGNES_A_FAIRE);
     appliquer_langue();
+    appliquer_coffres();
     let cat = charger_catalogue(valeur("--catalogue")).unwrap_or_else(|e| {
         eprintln!("{}", e);
         std::process::exit(2);
