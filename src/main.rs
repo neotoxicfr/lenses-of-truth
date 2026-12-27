@@ -1012,6 +1012,19 @@ fn fenetre_reglages(
             }
         });
         ui.add_space(18.0);
+        // what chests hold: said by default; hidden, a chest shows by its place alone (applied at once)
+        ui.label(RichText::new(t("COFFRES", "CHESTS")).font(theme::titre(12.0)).extra_letter_spacing(1.0).color(theme::ATTENUE));
+        ui.add_space(4.0);
+        let mut contenu = coffres_ouverts();
+        if ui
+            .checkbox(&mut contenu, t("Montrer ce que contiennent les coffres", "Show what chests hold"))
+            .on_hover_text(t("Ce que chaque coffre contient dans le jeu d'origine. Décoché : un coffre se montre par son seul emplacement, pour ne pas le savoir à l'avance (ni lire autre chose que son contenu avec un randomizer).", "What each chest holds in the original game. Off: a chest shows by its place alone, so you don't know in advance (nor read the wrong thing with a randomizer)."))
+            .changed()
+        {
+            let _ = ecrire_reglage("coffres", if contenu { "" } else { "non" });
+            appliquer_coffres();
+        }
+        ui.add_space(18.0);
         // edit mode: off by default, the window stays read only
         ui.label(RichText::new(t("MODIFIER LA SAUVEGARDE", "CHANGE THE SAVE")).font(theme::titre(12.0)).extra_letter_spacing(1.0).color(theme::ATTENUE));
         ui.add_space(4.0);
@@ -1752,6 +1765,7 @@ fn main() -> eframe::Result {
             })
     };
     appliquer_langue();
+    appliquer_coffres();
     let catalogue_arg = valeur("--catalogue");
     let fixe_arg = valeur("--save");
     let edition = lire_reglage("edition").is_some_and(|v| v == "1");
