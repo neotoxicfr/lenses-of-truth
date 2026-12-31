@@ -31,7 +31,7 @@ Ce que les fichiers du jeu ne tranchent pas : chaque point dit où aller, quoi f
 
 ## Lac Hylia
 
-- [ ] **Haricot magique planté (labo du lac Hylia)** — Carré de terre à côté du labo du lac Hylia : en adulte, peut-on planter un haricot magique ? Et en enfant ? (toutes les lignes de haricot exigent l'adulte, aucun test d'âge dans la scène de plantation)
+- [ ] **Haricot magique planté (labo du lac Hylia)** — Carré de terre à côté du labo du lac Hylia : en adulte, peut-on planter un haricot magique ? Et en enfant ? (le catalogue la compte comme faisable enfant ; aucun test d'âge dans la scène de plantation)
 - [ ] **Fragment de cœur : le test de plongée du laboratoire** — Labo du lac Hylia, enfant, avec le masque zora porté ou l'écaille d'argent : tenter la plongée du bassin et regarder si on touche le fond (le fragment existe aussi côté enfant).
 - [ ] **Fragment de cœur : sur le toit du laboratoire** — Lac Hylia, adulte, haricot planté près du labo : monter sur la feuille et regarder si elle mène bien jusqu'au toit du labo (elle s'arrête plus bas que le fragment).
 
@@ -127,7 +127,7 @@ Ce que les fichiers du jeu ne tranchent pas : chaque point dit où aller, quoi f
 
 ## Temple de l'Ombre
 
-- [ ] **Coffre de gauche de la salle aux murs à pics** — Temple de l'Ombre, salle des murs à pics (deux coffres, grande clé à droite) : faut-il les bottes des airs pour y arriver depuis le bac ? Le coffre de gauche les exige, le coffre de la grande clé (même salle) non : noter si elles servent
+- [ ] **Coffre de gauche de la salle aux murs à pics** — Temple de l'Ombre, salle des murs à pics (deux coffres, grande clé à droite) : faut-il les bottes des airs pour y arriver depuis le bac ? Les deux coffres les exigent, comme toutes les lignes après les premières salles : noter si elles servent
 
 ## Colosse de la Déesse maléfique
 

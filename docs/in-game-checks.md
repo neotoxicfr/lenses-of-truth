@@ -29,7 +29,7 @@ What the game files do not settle. Each point says where to go, what to do and w
 
 ## Lake Hylia
 
-- [ ] **Magic bean planted (Lake Hylia lab)** — Soft soil next to the Lake Hylia lab: as an adult, can a magic bean be planted? And as a child? (all the bean lines require adult, there is no age check in the planting scene)
+- [ ] **Magic bean planted (Lake Hylia lab)** — Soft soil next to the Lake Hylia lab: as an adult, can a magic bean be planted? And as a child? (the catalogue counts it as feasible as a child; there is no age check in the planting scene)
 - [ ] **Piece of Heart: Lab Diving Test** — Lake Hylia lab, as a child, wearing the Zora Mask or with the Silver Scale: try the basin dive and see whether you touch the bottom (the Piece of Heart exists on the child side too).
 - [ ] **Piece of Heart: On the Lab Roof** — Lake Hylia, adult, bean planted near the lab: ride the leaf and see whether it really leads to the lab roof (it stops lower than the Piece of Heart).
 
@@ -125,7 +125,7 @@ What the game files do not settle. Each point says where to go, what to do and w
 
 ## Shadow Temple
 
-- [ ] **Spiked Walls Room Left Chest** — Shadow Temple, spiked walls room (two chests, Boss Key on the right): are the Hover Boots needed to get there from the boat? The left chest requires them, the Boss Key chest (same room) does not: note whether they help
+- [ ] **Spiked Walls Room Left Chest** — Shadow Temple, spiked walls room (two chests, Boss Key on the right): are the Hover Boots needed to get there from the boat? Both chests require them, as does every line past the first rooms: note whether they help
 
 ## Evil Desert Colossus
 
