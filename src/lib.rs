@@ -1617,6 +1617,51 @@ mod tests {
         assert!(faisable(&e, &save));
     }
 
+    /// Items that open one another: the desert takes the Longshot, its temple the Requiem of Spirit, then the Silver
+    /// Gauntlets, then the Mirror Shield, each line opening with the one it names. The Poe chest by Lake Hylia waits
+    /// for the water to come back.
+    #[test]
+    fn le_desert_et_le_lac_attendent_leur_dernier_objet() {
+        const EPEE: u32 = 2061733467; // IsGet.Weapon_Sword_Master
+        const EAU: u32 = 2180302517; // HavePlayedEvent.Dm_LakeHrl_0020
+        // Gerudo Pass, Fairy Bow, Deku Stick, Boomerang, Hookshot, Zelda's Lullaby, Song of Time
+        let avant = [
+            EPEE, 241329351, 1777084606, 3303152322, 2135745421, 4288212312, 29491202, 62080270,
+        ];
+        // Longshot, Requiem of Spirit, Silver Gauntlets, Mirror Shield
+        let objets = [950969275, 2150250152, 2279968227, 1978224194];
+        let c = charger_catalogue(None).unwrap();
+        let ligne = |lieu: &str, nom: &str| {
+            let mut l = c
+                .elements
+                .iter()
+                .filter(|e| e.lieu == lieu && e.libelle_en == nom);
+            let e = l.next().unwrap();
+            assert!(l.next().is_none(), "{nom} twice in {lieu}");
+            e
+        };
+        let avec = |champs: &[u32]| Save {
+            vals: champs.iter().map(|&h| (h, 1)).collect(),
+            cles: HashSet::new(),
+        };
+        for (lieu, nom, dernier) in [
+            ("HountedWasteland", "Small Building in the Desert", 1),
+            ("HountedWasteland", "Small Building's Basement", 1),
+            ("DesertColossus", "Silver Gauntlets", 2),
+            ("SpiritTemple", "Boss Key", 3),
+            ("SpiritTemple", "Twinrova", 4),
+        ] {
+            let e = ligne(lieu, nom);
+            for n in 0..=objets.len() {
+                let s = avec(&[&avant[..], &objets[..n]].concat());
+                assert_eq!(faisable(e, &s), n >= dernier, "{nom} with {n} of the items");
+            }
+        }
+        let esprit = ligne("LakeHylia", "Southwest Poe");
+        assert!(!faisable(esprit, &avec(&[EPEE])), "the lake is drained");
+        assert!(faisable(esprit, &avec(&[EPEE, EAU])), "the water is back");
+    }
+
     /// « At least N »: 50 Gold Skulltula tokens, 100 rupees to pay; a missing entry takes its default value.
     #[test]
     fn min_compte_un_seuil() {
